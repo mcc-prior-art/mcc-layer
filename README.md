@@ -18,7 +18,7 @@ The authority to authorize must itself be subject to independent verification, t
 
 [Read the full Authority Doctrine](AUTHORITY_DOCTRINE.md)
 
----
+
 **Public technical record established:** May 2026  
 **Author:** Alexandr Ponomariov / AXLOGIQ Inc.  
 **Repository:** https://github.com/mcc-prior-art/mcc-layer  
