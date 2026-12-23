@@ -2149,6 +2149,12 @@ Status: **Prototype / Technical Review**
 > Founder & Architect, AXLOGIQ<br>
 > December 23, 2026
 
+> “One of the highest responsibilities of an architect is to design systems that remain safe even when our assumptions about human character prove wrong.”
+>
+> — **Alexandr Ponomariov**<br>
+> Founder & Architect, AXLOGIQ<br>
+> December 23, 2026
+
 ---
 
 ## Footer Principle
