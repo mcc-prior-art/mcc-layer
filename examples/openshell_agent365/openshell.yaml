@@ -1,0 +1,14 @@
+# Network fragment for a dedicated sandbox. Replace the reserved host before staging.
+network_policies:
+  mcc_pilot:
+    endpoints:
+      - host: mcc.example.invalid
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: POST
+              path: /mcp
+    binaries:
+      - path: /usr/bin/curl
