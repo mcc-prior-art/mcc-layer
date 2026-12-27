@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 pilot=examples/openshell_agent365
 tmp=$(mktemp -d)
 image="localhost/mcc-openshell:$(basename "$tmp" | tr '[:upper:]' '[:lower:]')"
-sandbox="mcc-$(cat /proc/sys/kernel/random/uuid)"
+sandbox="mcc-$(head -c 8 /proc/sys/kernel/random/uuid)"
 cleanup() {
   if [[ -f "$tmp/created" ]]; then
     timeout 45s openshell sandbox delete "$sandbox" || echo "Sandbox cleanup failed" >&2
