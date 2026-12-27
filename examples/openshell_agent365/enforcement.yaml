@@ -8,13 +8,13 @@ landlock:
 network_policies:
   mcc_public_control:
     endpoints:
-      - host: api.github.com
+      - host: raw.githubusercontent.com
         port: 443
         protocol: rest
         enforcement: enforce
         rules:
           - allow:
               method: GET
-              path: /repos/octocat/Hello-World
+              path: /mcc-prior-art/mcc-layer/93ab4d15876c19c4ca4123696da0e3b5d5ada158/examples/openshell_agent365/agent365.json
     binaries:
       - path: /usr/bin/curl

@@ -3,7 +3,8 @@
 import json
 import subprocess
 
-ROOT = "https://api.github.com/repos/octocat/Hello-World"
+ROOT = ("https://raw.githubusercontent.com/mcc-prior-art/mcc-layer/"
+        "93ab4d15876c19c4ca4123696da0e3b5d5ada158/examples/openshell_agent365/agent365.json")
 
 
 def check(response, expected):
@@ -19,7 +20,7 @@ def check(response, expected):
     data = json.loads(body)
     # Transparent interception has no explicit CONNECT response (000).
     if expected == "allowed":
-        if codes not in ("000 200", "200 200") or data.get("full_name") != "octocat/Hello-World":
+        if codes not in ("000 200", "200 200") or data.get("serverName") != "ext_MCCProposalPilot":
             raise RuntimeError(f"Missing positive HTTPS control: {codes}")
     elif expected in ("method", "path"):
         if (codes not in ("000 403", "200 403") or data.get("error") != "policy_denied"
@@ -33,7 +34,7 @@ def main():
     failures = []
     for case, method, url in [
         ("allowed", "GET", ROOT),
-        ("path", "GET", ROOT + "/branches"),
+        ("path", "GET", ROOT.replace("agent365.json", "README.md")),
         ("method", "OPTIONS", ROOT),
         ("host", "GET", "https://example.org/"),
         ("allowed", "GET", ROOT),

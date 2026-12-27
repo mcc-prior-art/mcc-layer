@@ -73,7 +73,7 @@ The OpenShell proposal workflow runs the same script. All three stages must pass
    No actuator runs. Keys and tokens stay outside both sandboxes. Replay state
    is local to this run. This does not test durable replay or audit ordering.
 3. A second sandbox uses enforcement.yaml and curl without credentials.
-   GET of GitHub's public octocat/Hello-World repository metadata must work
+   GET of the public MCC manifest pinned to the #142 merge must work
    before and after the negative cases. A different path and OPTIONS require
    named policy denials. An unlisted host requires a refused connection
    and an OpenShell NET:OPEN denial for curl and that destination.
