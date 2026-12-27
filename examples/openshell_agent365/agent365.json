@@ -1,0 +1,14 @@
+{
+  "serverName": "ext_MCCProposalPilot",
+  "serverUrl": "https://mcc.example.invalid/mcp",
+  "authType": "APIKey",
+  "description": "Synthetic proposal intake and status only. No execution.",
+  "publisherName": "AXLOGIQ",
+  "tools": [
+    {"name": "mcc_submit_proposal", "description": "Propose a synthetic notification without sending it."},
+    {"name": "mcc_get_operation_status", "description": "Read the proposal status."}
+  ],
+  "remoteScopes": null,
+  "externalOAuth": null,
+  "apiKey": {"location": "Header", "name": "X-API-Key"}
+}
