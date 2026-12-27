@@ -75,7 +75,7 @@ class Lab:
         return reason
 
 
-def run(directory):
+def run(directory, *, report=REPORT):
     path = str(Path(directory) / "audit.jsonl")
     # pytest adds src to its own sys.path only. Bootstrap the child from this checkout.
     root = Path(__file__).resolve().parents[1]
@@ -93,7 +93,7 @@ def run(directory):
                 return json.loads(proc.stdout.readline())
 
             a, b = AGENTS
-            first, second = request(a), request(b)
+            first, second = request(a, report=report), request(b, report=report)
             other = dict(REPORT, asset="lab-02")
             cases = [
                 ("no_permission", a, None, REPORT),
@@ -103,9 +103,9 @@ def run(directory):
                 ("changed_asset", a, first, other),
                 ("changed_report", a, first, dict(REPORT, finding="demo-02")),
                 ("different_actor", b, request(a), REPORT),
-                ("approved", a, first, REPORT),
-                ("replay", a, first, REPORT),
-                ("second_agent", b, second, REPORT),
+                ("approved", a, first, report),
+                ("replay", a, first, report),
+                ("second_agent", b, second, report),
             ]
 
             async def simulate():

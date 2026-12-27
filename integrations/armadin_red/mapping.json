@@ -1,0 +1,9 @@
+{
+  "fields": {
+    "finding_id": "ticket.reference",
+    "asset": "ticket.asset",
+    "recommendation": "ticket.category"
+  },
+  "assets": {"demo-server": "lab-01"},
+  "recommendations": {"audit_disabled": "enable_audit"}
+}
