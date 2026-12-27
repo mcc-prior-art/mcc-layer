@@ -80,3 +80,47 @@ whereas isolated append p99 was 1.79 ms. The access pattern matters. Percentiles
 are computed independently. This experiment does not separate lock wait from
 storage latency. The next measurement should instrument those two costs before
 changing persistence or locking behavior.
+
+## Follow-up timing probe (separate run)
+
+The following diagnostic run added timers to the existing lock context and
+fsync without changing their behavior or the production source. On the same
+machine, 8 workers completed 10,000 verified records at 764.33 ops/s. Cycle
+p99 was 163.00 ms. The time to enter AuditLog._locked had p50/p95/p99 of
+0.008/60.46/161.49 ms. The corresponding fsync times were 0.56/0.91/1.80 ms.
+Each timer recorded 10,000 samples. In this run contention for the shared
+journal dominated slow requests. Lock entry includes opening the lock file,
+waiting and scheduling. This does not establish a universal storage limit.
+
+Reproduce in a separate process from the same checkout and environment.
+The original methods are called exactly once for each measured operation.
+
+```sh
+PYTHONPATH=src:. python - <<'PY'
+from benchmarks import agent_cycle as b
+import contextlib,os,tempfile
+from pathlib import Path
+from unittest.mock import patch
+locked=b.AuditLog._locked
+fsync=os.fsync
+wait=[]
+sync=[]
+@contextlib.contextmanager
+def timed_lock(log):
+    start=b.clock()
+    with locked(log):
+        wait.append(b.clock()-start)
+        yield
+def timed_sync(fd):
+    start=b.clock()
+    result=fsync(fd)
+    sync.append(b.clock()-start)
+    return result
+with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+    with patch.object(b.AuditLog,'_locked',timed_lock),patch.object(os,'fsync',timed_sync):
+        r=b.run(10000,8,Path(tmp))
+    print(r['cycle'],r['verified_records'],r['audit'])
+    for name,x in [('lock',wait),('fsync',sync)]:
+        print(name,len(x),b.stats(x),sum(x)/len(x)/1e6)
+PY
+```
