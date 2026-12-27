@@ -1,0 +1,48 @@
+name: Pilot boundary checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pilot-boundaries:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build disposable test image
+        run: |
+          mkdir "$RUNNER_TEMP/pilot-deps"
+          cp requirements.txt requirements-dev.txt "$RUNNER_TEMP/pilot-deps/"
+          docker build -t pilot-boundaries:ci -f - "$RUNNER_TEMP/pilot-deps" <<'DOCKER'
+          FROM python:3.12-slim-bookworm
+          RUN apt-get update && apt-get install -y --no-install-recommends redis-server iptables \
+              && rm -rf /var/lib/apt/lists/*
+          COPY requirements*.txt /deps/
+          RUN python -m pip install --no-cache-dir -r /deps/requirements-dev.txt
+          WORKDIR /work
+          ENV PYTHONPATH=/work/src:/work:/work/sdk/python/src
+          DOCKER
+      - name: Require replay, shared-group access and partition recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_boundary() {
+            local scenario="$1"
+            shift
+            # No host mounts, Docker socket, secrets or external network.
+            git archive HEAD | docker run --rm -i --network none --cap-drop ALL \
+              --security-opt no-new-privileges "$@" pilot-boundaries:ci \
+              sh -ec 'tar --no-same-owner -xf - && exec python scripts/check_pilot_boundaries.py "$1"' \
+              sh "$scenario"
+          }
+          run_boundary replay
+          run_boundary permissions --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add FSETID
+          # Only this container may change its own isolated loopback rules.
+          run_boundary partition --cap-add NET_ADMIN
