@@ -1,0 +1,377 @@
+[
+  {
+    "agent_sign": {
+      "mean_ms": 0.0639230814,
+      "p50_ms": 0.0549,
+      "p95_ms": 0.08934,
+      "p99_ms": 0.15795
+    },
+    "agent_verify": {
+      "mean_ms": 0.1331967121,
+      "p50_ms": 0.1168,
+      "p95_ms": 0.18805,
+      "p99_ms": 0.29026
+    },
+    "agents": 10000,
+    "audit": {
+      "mean_ms": 1.2334862381,
+      "p50_ms": 1.09017,
+      "p95_ms": 1.65602,
+      "p99_ms": 3.06497
+    },
+    "cpu_affinity_count": 9,
+    "cryptography": "51.0.1",
+    "cycle": {
+      "ops_s": 556.1,
+      "p50_ms": 1.6434,
+      "p95_ms": 2.2872,
+      "p99_ms": 3.79417,
+      "seconds": 17.982413834
+    },
+    "filesystem_stat": "ext4",
+    "gate": {
+      "mean_ms": 0.26904287829999995,
+      "p50_ms": 0.25892,
+      "p95_ms": 0.39826,
+      "p99_ms": 0.5467
+    },
+    "issue": {
+      "mean_ms": 0.0812202827,
+      "p50_ms": 0.07007,
+      "p95_ms": 0.12987,
+      "p99_ms": 0.2111
+    },
+    "keygen": {
+      "ops_s": 26295.32,
+      "p50_ms": 0.03113,
+      "p95_ms": 0.05416,
+      "p99_ms": 0.1049
+    },
+    "mode": "cycle",
+    "policy": {
+      "mean_ms": 0.0151526746,
+      "p50_ms": 0.01304,
+      "p95_ms": 0.01785,
+      "p99_ms": 0.06469
+    },
+    "python": "3.12.16",
+    "rss_kib": {
+      "after": 50608,
+      "baseline": 29892,
+      "keys_and_public_registry": 39840,
+      "peak_before_validation": 50608,
+      "ready": 46312
+    },
+    "threads": 1,
+    "verified_records": 10000
+  },
+  {
+    "agent_sign": {
+      "mean_ms": 0.0622275377,
+      "p50_ms": 0.05395,
+      "p95_ms": 0.08874,
+      "p99_ms": 0.16085
+    },
+    "agent_verify": {
+      "mean_ms": 0.1345834282,
+      "p50_ms": 0.11674,
+      "p95_ms": 0.19515,
+      "p99_ms": 0.31791
+    },
+    "agents": 10000,
+    "audit": {
+      "mean_ms": 4.6488621994,
+      "p50_ms": 0.70862,
+      "p95_ms": 20.90616,
+      "p99_ms": 102.3228
+    },
+    "cpu_affinity_count": 9,
+    "cryptography": "51.0.1",
+    "cycle": {
+      "ops_s": 748.65,
+      "p50_ms": 1.25275,
+      "p95_ms": 21.56343,
+      "p99_ms": 103.22775,
+      "seconds": 13.357289169
+    },
+    "filesystem_stat": "ext4",
+    "gate": {
+      "mean_ms": 0.2692242161,
+      "p50_ms": 0.25481,
+      "p95_ms": 0.41881,
+      "p99_ms": 0.60669
+    },
+    "issue": {
+      "mean_ms": 0.0827097376,
+      "p50_ms": 0.06942,
+      "p95_ms": 0.1325,
+      "p99_ms": 0.23215
+    },
+    "keygen": {
+      "ops_s": 27073.15,
+      "p50_ms": 0.03108,
+      "p95_ms": 0.05714,
+      "p99_ms": 0.19617
+    },
+    "mode": "cycle",
+    "policy": {
+      "mean_ms": 0.0151788164,
+      "p50_ms": 0.01277,
+      "p95_ms": 0.01805,
+      "p99_ms": 0.06145
+    },
+    "python": "3.12.16",
+    "rss_kib": {
+      "after": 50880,
+      "baseline": 29968,
+      "keys_and_public_registry": 40036,
+      "peak_before_validation": 50880,
+      "ready": 46504
+    },
+    "threads": 4,
+    "verified_records": 10000
+  },
+  {
+    "agent_sign": {
+      "mean_ms": 0.0650397164,
+      "p50_ms": 0.0539,
+      "p95_ms": 0.09281,
+      "p99_ms": 0.19439
+    },
+    "agent_verify": {
+      "mean_ms": 0.1368332891,
+      "p50_ms": 0.11691,
+      "p95_ms": 0.2044,
+      "p99_ms": 0.35152
+    },
+    "agents": 10000,
+    "audit": {
+      "mean_ms": 9.458101985099999,
+      "p50_ms": 0.69855,
+      "p95_ms": 61.37319,
+      "p99_ms": 162.1768
+    },
+    "cpu_affinity_count": 9,
+    "cryptography": "51.0.1",
+    "cycle": {
+      "ops_s": 770.74,
+      "p50_ms": 1.25646,
+      "p95_ms": 62.05765,
+      "p99_ms": 162.86849,
+      "seconds": 12.974623658
+    },
+    "filesystem_stat": "ext4",
+    "gate": {
+      "mean_ms": 0.28483413760000004,
+      "p50_ms": 0.26572,
+      "p95_ms": 0.45453,
+      "p99_ms": 0.67475
+    },
+    "issue": {
+      "mean_ms": 0.08753226110000001,
+      "p50_ms": 0.07072,
+      "p95_ms": 0.15523,
+      "p99_ms": 0.28692
+    },
+    "keygen": {
+      "ops_s": 24787.14,
+      "p50_ms": 0.03121,
+      "p95_ms": 0.06427,
+      "p99_ms": 0.18286
+    },
+    "mode": "cycle",
+    "policy": {
+      "mean_ms": 0.0157034933,
+      "p50_ms": 0.01293,
+      "p95_ms": 0.0183,
+      "p99_ms": 0.06964
+    },
+    "python": "3.12.16",
+    "rss_kib": {
+      "after": 50624,
+      "baseline": 29552,
+      "keys_and_public_registry": 39724,
+      "peak_before_validation": 50624,
+      "ready": 46164
+    },
+    "threads": 8,
+    "verified_records": 10000
+  },
+  {
+    "agent_sign": {
+      "ops_s": 26603.46,
+      "p50_ms": 0.03456,
+      "p95_ms": 0.04945,
+      "p99_ms": 0.08916
+    },
+    "agent_verify": {
+      "ops_s": 7961.99,
+      "p50_ms": 0.10916,
+      "p95_ms": 0.18517,
+      "p99_ms": 0.34632
+    },
+    "agents": 10000,
+    "audit": {
+      "ops_s": 1768.28,
+      "p50_ms": 0.50287,
+      "p95_ms": 0.88133,
+      "p99_ms": 2.10652
+    },
+    "cpu_affinity_count": 9,
+    "cryptography": "51.0.1",
+    "filesystem_stat": "ext4",
+    "gate": {
+      "ops_s": 3916.78,
+      "p50_ms": 0.2314,
+      "p95_ms": 0.37581,
+      "p99_ms": 0.57875
+    },
+    "issue": {
+      "ops_s": 17108.54,
+      "p50_ms": 0.04823,
+      "p95_ms": 0.0899,
+      "p99_ms": 0.177
+    },
+    "keygen": {
+      "ops_s": 29148.7,
+      "p50_ms": 0.03109,
+      "p95_ms": 0.04498,
+      "p99_ms": 0.0845
+    },
+    "mode": "isolated",
+    "policy": {
+      "ops_s": 117707.64,
+      "p50_ms": 0.00368,
+      "p95_ms": 0.01456,
+      "p99_ms": 0.02226
+    },
+    "python": "3.12.16",
+    "rss_kib": {
+      "after": 56828,
+      "baseline": 29624,
+      "keys_and_public_registry": 39564,
+      "peak_before_validation": 63672,
+      "ready": 47044
+    },
+    "threads": 1,
+    "verified_records": 10000
+  },
+  {
+    "agent_sign": {
+      "ops_s": 56343.17,
+      "p50_ms": 0.05688,
+      "p95_ms": 0.10183,
+      "p99_ms": 0.19413
+    },
+    "agent_verify": {
+      "ops_s": 29788.69,
+      "p50_ms": 0.11062,
+      "p95_ms": 0.20525,
+      "p99_ms": 0.31734
+    },
+    "agents": 10000,
+    "audit": {
+      "ops_s": 1584.2,
+      "p50_ms": 0.5678,
+      "p95_ms": 0.9936,
+      "p99_ms": 2.07254
+    },
+    "cpu_affinity_count": 9,
+    "cryptography": "51.0.1",
+    "filesystem_stat": "ext4",
+    "gate": {
+      "ops_s": 4727.04,
+      "p50_ms": 0.84544,
+      "p95_ms": 1.40549,
+      "p99_ms": 2.10561
+    },
+    "issue": {
+      "ops_s": 16334.15,
+      "p50_ms": 0.23236,
+      "p95_ms": 0.42621,
+      "p99_ms": 0.64139
+    },
+    "keygen": {
+      "ops_s": 25778.13,
+      "p50_ms": 0.03112,
+      "p95_ms": 0.06702,
+      "p99_ms": 0.24112
+    },
+    "mode": "isolated",
+    "policy": {
+      "ops_s": 162172.2,
+      "p50_ms": 0.00385,
+      "p95_ms": 0.00587,
+      "p99_ms": 0.02276
+    },
+    "python": "3.12.16",
+    "rss_kib": {
+      "after": 59516,
+      "baseline": 29836,
+      "keys_and_public_registry": 39904,
+      "peak_before_validation": 63784,
+      "ready": 47372
+    },
+    "threads": 4,
+    "verified_records": 10000
+  },
+  {
+    "agent_sign": {
+      "ops_s": 27774.98,
+      "p50_ms": 0.16023,
+      "p95_ms": 0.95044,
+      "p99_ms": 2.29201
+    },
+    "agent_verify": {
+      "ops_s": 34964.25,
+      "p50_ms": 0.20272,
+      "p95_ms": 0.34533,
+      "p99_ms": 0.72718
+    },
+    "agents": 10000,
+    "audit": {
+      "ops_s": 1724.58,
+      "p50_ms": 0.53691,
+      "p95_ms": 0.83034,
+      "p99_ms": 1.7895
+    },
+    "cpu_affinity_count": 9,
+    "cryptography": "51.0.1",
+    "filesystem_stat": "ext4",
+    "gate": {
+      "ops_s": 4157.92,
+      "p50_ms": 1.94057,
+      "p95_ms": 3.2124,
+      "p99_ms": 4.83985
+    },
+    "issue": {
+      "ops_s": 13717.49,
+      "p50_ms": 0.3376,
+      "p95_ms": 1.67929,
+      "p99_ms": 3.29895
+    },
+    "keygen": {
+      "ops_s": 24426.19,
+      "p50_ms": 0.03118,
+      "p95_ms": 0.07043,
+      "p99_ms": 0.30069
+    },
+    "mode": "isolated",
+    "policy": {
+      "ops_s": 130547.79,
+      "p50_ms": 0.00469,
+      "p95_ms": 0.00777,
+      "p99_ms": 0.03187
+    },
+    "python": "3.12.16",
+    "rss_kib": {
+      "after": 63708,
+      "baseline": 29900,
+      "keys_and_public_registry": 40080,
+      "peak_before_validation": 64100,
+      "ready": 46532
+    },
+    "threads": 8,
+    "verified_records": 10000
+  }
+]
