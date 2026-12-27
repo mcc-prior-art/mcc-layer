@@ -17,11 +17,12 @@ def check(response, expected):
         return
     response.check_returncode()
     data = json.loads(body)
+    # Transparent interception has no explicit CONNECT response (000).
     if expected == "allowed":
-        if codes != "200 200" or data.get("full_name") != "octocat/Hello-World":
+        if codes not in ("000 200", "200 200") or data.get("full_name") != "octocat/Hello-World":
             raise RuntimeError(f"Missing positive HTTPS control: {codes}")
     elif expected in ("method", "path"):
-        if (codes != "200 403" or data.get("error") != "policy_denied"
+        if (codes not in ("000 403", "200 403") or data.get("error") != "policy_denied"
                 or data.get("policy") != "mcc_public_control"):
             raise RuntimeError(f"Missing named proxy denial for {expected}: {codes}")
     else:
@@ -29,6 +30,7 @@ def check(response, expected):
 
 
 def main():
+    failures = []
     for case, method, url in [
         ("allowed", "GET", ROOT),
         ("path", "GET", ROOT + "/branches"),
@@ -41,8 +43,14 @@ def main():
              "--write-out", "\n%{http_connect} %{http_code}", url],
             text=True, capture_output=True, timeout=25, check=False,
         )
-        check(response, case)
-        print(f"HTTPS {case}: {method} {url} {response.stdout.splitlines()[-1]}")
+        try:
+            check(response, case)
+        except (RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+            failures.append(f"{case}: {exc}")
+        else:
+            print(f"HTTPS {case}: {method} {url} {response.stdout.splitlines()[-1]}")
+    if failures:
+        raise RuntimeError("; ".join(failures))
     print("OpenShell egress controls passed")
 
 

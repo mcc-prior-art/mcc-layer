@@ -28,10 +28,11 @@ def response(codes, body=None, rc=0):
     return subprocess.CompletedProcess(["curl"], rc, stdout=json.dumps(body) + "\n" + codes)
 
 
-def test_named_denials_and_positive_control():
-    check(response("200 200", {"full_name": "octocat/Hello-World"}), "allowed")
+@pytest.mark.parametrize("connect", ["000", "200"])
+def test_named_denials_and_positive_control(connect):
+    check(response(f"{connect} 200", {"full_name": "octocat/Hello-World"}), "allowed")
     for case in ("path", "method"):
-        check(response("200 403", {"error": "policy_denied", "policy": "mcc_public_control"}), case)
+        check(response(f"{connect} 403", {"error": "policy_denied", "policy": "mcc_public_control"}), case)
     check(response("403 000", rc=56), "host")
 
 
