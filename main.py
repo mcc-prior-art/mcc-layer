@@ -39,7 +39,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
@@ -117,8 +117,7 @@ class Settings(BaseSettings):
     # run in base mode.
     require_governance: bool = False
 
-    class Config:
-        env_prefix = "MCC_"
+    model_config = SettingsConfigDict(env_prefix="MCC_")
 
 
 settings = Settings()
