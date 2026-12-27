@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -76,10 +77,16 @@ class Lab:
 
 def run(directory):
     path = str(Path(directory) / "audit.jsonl")
+    # pytest adds src to its own sys.path only. Bootstrap the child from this checkout.
+    root = Path(__file__).resolve().parents[1]
     with subprocess.Popen([sys.executable, "-m", "examples.remediation_pilot", "--issuer"],
+                          cwd=root, env={**os.environ, "PYTHONPATH": str(root / "src")},
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         try:
-            lab = Lab(public_key_from_b64(proc.stdout.readline().strip()), AuditLog(path))
+            public_key = proc.stdout.readline().strip()
+            if not public_key:
+                raise RuntimeError("Demo issuer exited before providing its public key")
+            lab = Lab(public_key_from_b64(public_key), AuditLog(path))
 
             def request(actor, action=ACTION, report=REPORT):
                 print(json.dumps([actor, action, report]), file=proc.stdin, flush=True)
