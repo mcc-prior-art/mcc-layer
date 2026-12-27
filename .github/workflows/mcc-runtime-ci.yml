@@ -1529,7 +1529,7 @@ jobs:
           # across instances (the @skipif real-Redis tests run here). pytest is a
           # dev dependency.
           pip install -r requirements-dev.txt
-          pytest tests/examples/ -q
+          pytest tests/examples/ -v
 
       - name: Attestation-aware chain replay protection survives a restart against a real Redis
         env:
