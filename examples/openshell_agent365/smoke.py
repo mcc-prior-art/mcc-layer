@@ -64,6 +64,7 @@ async def main():
                     status = json.loads((await client.call_tool(STATUS, args)).content[0].text)
                     assert status["status"] == receipt["status"] == "PROPOSED"
                     assert status["proposal_binding"] == receipt["proposal_binding"]
+    print("MCC_RECEIPT " + json.dumps(receipt, sort_keys=True))
     print("Loopback MCP passed. Proposal recorded. No execution.")
 
 
