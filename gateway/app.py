@@ -45,7 +45,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -105,8 +105,7 @@ class GatewaySettings(BaseSettings):
     # instance) is out of this phase's scope -- see the PR #105 report.
     tenant_id: str = "pilot"
 
-    class Config:
-        env_prefix = "MCC_GATEWAY_"
+    model_config = SettingsConfigDict(env_prefix="MCC_GATEWAY_")
 
 
 settings = GatewaySettings()
