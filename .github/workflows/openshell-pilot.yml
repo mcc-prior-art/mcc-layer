@@ -8,6 +8,7 @@ on:
       - integrations/mcp/**
       - src/mcc_proposal/**
       - src/mcc_core/**
+      - tests/test_openshell_tls.py
       - tests/test_openshell_enforcement.py
       - tests/test_openshell_agent365.py
       - tests/test_mcp_proposal_adapter.py
@@ -33,7 +34,7 @@ jobs:
         run: |
           python -m pip install mcp==1.29.0 openshell==0.1.14 cryptography==51.0.1 \
             fastapi==0.168.5 pytest==9.2.0 PyYAML==6.0.5
-          python -m pytest -q tests/test_openshell_agent365.py tests/test_mcp_proposal_adapter.py tests/test_openshell_enforcement.py
+          python -m pytest -q tests/test_openshell_agent365.py tests/test_mcp_proposal_adapter.py tests/test_openshell_enforcement.py tests/test_openshell_tls.py
           python examples/openshell_agent365/check_policy.py
       - name: Start disposable Docker-backed gateway
         env:
@@ -47,7 +48,7 @@ jobs:
           curl -fsSL --retry 3 "https://raw.githubusercontent.com/NVIDIA/OpenShell/$OPENSHELL_VERSION/install.sh" -o "$RUNNER_TEMP/install.sh"
           sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Verify sandbox proposal, host gate and separate HTTPS egress policy
+      - name: Verify MCP over TLS, host authorization, gate verification and HTTPS egress
         run: |
           bash examples/openshell_agent365/sandbox-smoke.sh
-          echo "MCP loopback, host ExecutionGate and public HTTPS controls passed at $GITHUB_SHA. No actuation." >> "$GITHUB_STEP_SUMMARY"
+          echo "TLS MCP loopback, separate authorizer, host ExecutionGate and public HTTPS controls passed at $GITHUB_SHA. No actuation." >> "$GITHUB_STEP_SUMMARY"

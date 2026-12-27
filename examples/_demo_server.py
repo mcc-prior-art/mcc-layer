@@ -81,8 +81,9 @@ class DemoServer:
     """One embedded uvicorn server with an explicit, joinable lifecycle."""
 
     def __init__(self, app, port: int, *, host: str = "127.0.0.1",
-                 log_level: str = "error") -> None:
-        config = uvicorn.Config(app, host=host, port=port, log_level=log_level)
+                 log_level: str = "error", ssl_certfile: str | None = None) -> None:
+        config = uvicorn.Config(app, host=host, port=port, log_level=log_level,
+                                ssl_certfile=ssl_certfile)
         self.server = uvicorn.Server(config)
         # Signal handlers can only be installed on the main thread; this server
         # runs on a worker thread and is stopped via ``should_exit`` instead.

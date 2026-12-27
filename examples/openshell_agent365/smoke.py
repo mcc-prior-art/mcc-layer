@@ -13,6 +13,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 from examples._demo_server import DemoServer, free_port
+from .tls_fixture import loopback_tls
 from .bridge import Pilot, STATUS, SUBMIT
 
 
@@ -48,9 +49,9 @@ async def main():
     manifest = json.loads(Path(__file__).with_name("agent365.json").read_text())
     key = secrets.token_hex(32)
     port = free_port()
-    url = f"http://127.0.0.1:{port}/mcp"
-    with DemoServer(build_app(key), port):
-        async with httpx.AsyncClient(trust_env=False) as http:
+    url = f"https://127.0.0.1:{port}/mcp"
+    with loopback_tls() as (identity, trust), DemoServer(build_app(key), port, ssl_certfile=identity):
+        async with httpx.AsyncClient(trust_env=False, verify=trust) as http:
             assert (await http.post(url)).status_code == 401
             http.headers[manifest["apiKey"]["name"]] = key
             async with streamable_http_client(url, http_client=http, terminate_on_close=False) as streams:
@@ -64,6 +65,7 @@ async def main():
                     status = json.loads((await client.call_tool(STATUS, args)).content[0].text)
                     assert status["status"] == receipt["status"] == "PROPOSED"
                     assert status["proposal_binding"] == receipt["proposal_binding"]
+    print("Verified TLS POST /mcp")
     print("MCC_RECEIPT " + json.dumps(receipt, sort_keys=True))
     print("Loopback MCP passed. Proposal recorded. No execution.")
 
