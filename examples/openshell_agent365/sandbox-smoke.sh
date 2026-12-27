@@ -24,7 +24,7 @@ mkdir "$tmp/build"
 cp --parents src/mcc_core/{__init__,authority,core,profiles,signing}.py \
   src/mcc_proposal/{__init__,binding,models,registry,service,transport}.py \
   integrations/mcp/{__init__,backend,protocol,server}.py \
-  examples/_demo_server.py "$pilot"/{smoke.py,egress_probe.py,bridge.py,agent365.json} "$tmp/build/"
+  examples/_demo_server.py "$pilot"/{smoke.py,tls_fixture.py,egress_probe.py,bridge.py,agent365.json} "$tmp/build/"
 
 docker build -t "$image" -f - "$tmp/build" <<'DOCKER'
 FROM python:3.12-slim-bookworm
@@ -54,10 +54,12 @@ sys.path[:0] = ["/opt/mcc", "/opt/mcc/src"]
 from examples.openshell_agent365.smoke import main
 asyncio.run(main())
 ' | tee "$tmp/output"
+grep -Fxq 'Verified TLS POST /mcp' "$tmp/output"
 grep -Fq 'Loopback MCP passed. Proposal recorded. No execution.' "$tmp/output"
 
 # The first sandbox has exited. Only its fixed synthetic receipt is consumed.
 PYTHONPATH=src:. python -m examples.openshell_agent365.authority_probe "$tmp/output"
+PYTHONPATH=src:. python -m examples.openshell_agent365.authorizer "$tmp/output"
 
 # Keep the second sandbox alive until the host can verify its own event log.
 timeout 8m openshell sandbox create --detach --name "$sandbox" --from "$image" \
