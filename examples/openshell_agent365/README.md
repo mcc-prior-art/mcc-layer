@@ -56,3 +56,28 @@ mandatory mediation is implied. A production path needs verified per-agent
 identity, durable state, and independent signed authority through the existing
 execution gate with audit before actuation. Direct actuator access must be
 excluded separately. This pilot deliberately has no execution tool.
+
+## Disposable enforcement checks
+
+On a disposable Ubuntu runner with Docker, a local OpenShell 0.1.9 gateway
+and the Python dependencies above, run `bash examples/openshell_agent365/sandbox-smoke.sh`.
+The OpenShell proposal workflow runs the same script. All three stages must pass.
+
+1. The first sandbox runs the original MCP loopback with no external grants.
+   It emits one synthetic receipt. An absent, changed or duplicate receipt fails.
+2. After sandbox exit the host recomputes the expected binding and exercises
+   DecisionEngine and ExecutionGate with ephemeral keys. The issuer and verifier
+   share a trusted host process. Only the host selects the allowed fixture.
+   A missing token, agent key, expired token, changed payload, different actor
+   and replay must fail for their specific reasons. The valid token passes once.
+   No actuator runs. Keys and tokens stay outside both sandboxes. Replay state
+   is local to this run. This does not test durable replay or audit ordering.
+3. A second sandbox uses enforcement.yaml and curl without credentials.
+   GET of GitHub's public octocat/Hello-World repository metadata must work
+   before and after the negative cases. A different path and OPTIONS require
+   named policy denials. An unlisted host requires a 403 at CONNECT.
+   DNS failures, rate limits, TLS failures and timeouts fail the job.
+
+The second sandbox tests a separate HTTPS policy. The reserved MCP hostname
+and POST /mcp staging checklist above still require a controlled TLS fixture.
+No Agent 365 tenant, production credentials or external notification is involved.
