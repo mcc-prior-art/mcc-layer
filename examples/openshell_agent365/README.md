@@ -75,7 +75,8 @@ The OpenShell proposal workflow runs the same script. All three stages must pass
 3. A second sandbox uses enforcement.yaml and curl without credentials.
    GET of GitHub's public octocat/Hello-World repository metadata must work
    before and after the negative cases. A different path and OPTIONS require
-   named policy denials. An unlisted host requires a 403 at CONNECT.
+   named policy denials. An unlisted host requires a refused connection
+   and an OpenShell NET:OPEN denial for curl and that destination.
    DNS failures, rate limits, TLS failures and timeouts fail the job.
 
 The second sandbox tests a separate HTTPS policy. The reserved MCP hostname

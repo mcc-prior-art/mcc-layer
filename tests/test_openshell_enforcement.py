@@ -34,6 +34,7 @@ def test_named_denials_and_positive_control(connect):
     for case in ("path", "method"):
         check(response(f"{connect} 403", {"error": "policy_denied", "policy": "mcc_public_control"}), case)
     check(response("403 000", rc=56), "host")
+    check(response("000 000", rc=7), "host")
 
 
 @pytest.mark.parametrize("case, result", [

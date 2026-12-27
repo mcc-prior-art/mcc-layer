@@ -6,7 +6,11 @@ cd "$(dirname "$0")/../.."
 pilot=examples/openshell_agent365
 tmp=$(mktemp -d)
 image="localhost/mcc-openshell:$(basename "$tmp" | tr '[:upper:]' '[:lower:]')"
+sandbox="mcc-$(cat /proc/sys/kernel/random/uuid)"
 cleanup() {
+  if [[ -f "$tmp/created" ]]; then
+    timeout 45s openshell sandbox delete "$sandbox" || echo "Sandbox cleanup failed" >&2
+  fi
   rm -rf "$tmp"
   docker image rm "$image" >/dev/null 2>&1 || true
 }
@@ -55,8 +59,29 @@ grep -Fq 'Loopback MCP passed. Proposal recorded. No execution.' "$tmp/output"
 # The first sandbox has exited. Only its fixed synthetic receipt is consumed.
 PYTHONPATH=src:. python -m examples.openshell_agent365.authority_probe "$tmp/output"
 
-# Separate policy: public HTTPS control only. No MCC data is sent over HTTPS.
-timeout 8m openshell sandbox create --no-keep --from "$image" \
-  --policy "$pilot/enforcement.yaml" -- /usr/local/bin/python -B -E \
-  /opt/mcc/examples/openshell_agent365/egress_probe.py | tee "$tmp/egress"
-grep -Fxq 'OpenShell egress controls passed' "$tmp/egress"
+# Keep the second sandbox alive until the host can verify its own event log.
+timeout 8m openshell sandbox create --detach --name "$sandbox" --from "$image" \
+  --policy "$pilot/enforcement.yaml" -- /bin/sleep 360
+touch "$tmp/created"
+timeout 3m openshell sandbox exec -n "$sandbox" --no-tty -- \
+  /usr/local/bin/python -B -E /opt/mcc/examples/openshell_agent365/egress_probe.py \
+  | tee "$tmp/egress"
+grep -Fxq 'Client controls complete; require host deny log' "$tmp/egress"
+# curl exit 7 alone could just mean a network outage. Require a denial in
+# this fresh sandbox for this binary and the exact unlisted destination.
+for attempt in {1..10}; do
+  timeout 15s openshell logs "$sandbox" --since 5m --source sandbox > "$tmp/events"
+  if grep -E 'NET:OPEN .*DENIED /usr/bin/curl(\([0-9]+\))? -> example\.org:443( |$)' "$tmp/events"; then
+    timeout 45s openshell sandbox delete "$sandbox"
+    rm "$tmp/created"
+    echo "OpenShell egress controls passed"
+    break
+  fi
+  echo "Waiting for OpenShell deny event ($attempt/10)"
+  sleep 2
+done
+if [[ -f "$tmp/created" ]]; then
+  grep -F 'example.org' "$tmp/events" || true
+  echo "No matching network denial" >&2
+  exit 1
+fi

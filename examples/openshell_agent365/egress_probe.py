@@ -11,9 +11,9 @@ def check(response, expected):
     if not sep:
         raise RuntimeError("No curl status")
     if expected == "host":
-        # A proxy CONNECT refusal, never a timeout, DNS or TLS failure.
-        if response.returncode != 56 or codes != "403 000":
-            raise RuntimeError(f"Expected CONNECT refusal, got {response.returncode}, {codes}")
+        # Provisional only. The runner also requires a matching OpenShell deny log.
+        if (response.returncode, codes) not in {(56, "403 000"), (7, "000 000")}:
+            raise RuntimeError(f"Expected refused connection, got {response.returncode}, {codes}")
         return
     response.check_returncode()
     data = json.loads(body)
@@ -51,7 +51,7 @@ def main():
             print(f"HTTPS {case}: {method} {url} {response.stdout.splitlines()[-1]}")
     if failures:
         raise RuntimeError("; ".join(failures))
-    print("OpenShell egress controls passed")
+    print("Client controls complete; require host deny log")
 
 
 if __name__ == "__main__":
