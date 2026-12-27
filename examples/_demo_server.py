@@ -90,8 +90,19 @@ class DemoServer:
         self.server.install_signal_handlers = lambda: None
         self.host = host
         self.port = port
+        self._startup_exit: SystemExit | None = None
         self.thread = threading.Thread(
-            target=self.server.run, name=f"demo-uvicorn-{port}", daemon=True)
+            target=self._run, name=f"demo-uvicorn-{port}", daemon=True)
+
+    def _run(self) -> None:
+        try:
+            self.server.run()
+        except SystemExit as exc:
+            # Uvicorn signals a bind/startup failure with SystemExit.
+            # Transfer only pre-readiness exits to the calling thread.
+            if self.server.started:
+                raise
+            self._startup_exit = exc
 
     def start(self, *, timeout: float = 10.0) -> "DemoServer":
         """Start the server thread and block until it is ready to serve.
@@ -108,7 +119,7 @@ class DemoServer:
             if not self.thread.is_alive():
                 raise RuntimeError(
                     f"demo server on {self.host}:{self.port} failed to start "
-                    "(server thread exited before it became ready)")
+                    "(server thread exited before it became ready)") from self._startup_exit
             time.sleep(0.02)
         # Readiness timed out: tear the half-started server down, then fail loudly.
         self.stop(timeout=timeout)
