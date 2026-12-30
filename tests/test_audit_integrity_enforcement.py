@@ -176,6 +176,8 @@ def _mandate(mandate_key: SigningKey, *, constraints=None):
         action_scope=[ACTION], resource_scope=[RESOURCE],
         constraints=constraints or {}, not_before=now - 10, not_after=now + 3600,
         issued_at=now,
+        # V05: the tenant every mandate test in this file executes in.
+        tenant_id="tenant-1",
     )
 
 

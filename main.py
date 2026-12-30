@@ -23,6 +23,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -38,7 +39,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
@@ -69,6 +70,11 @@ from mcc_core import (
     redis_client_from_env,
 )
 from mcc_core import redis_keys
+from mcc_core.deployment_mode import (
+    is_enforcement_mode,
+    refuse_development_settings,
+    service_key_problems,
+)
 
 
 # ---------- Settings ----------
@@ -116,11 +122,28 @@ class Settings(BaseSettings):
     # run in base mode.
     require_governance: bool = False
 
-    class Config:
-        env_prefix = "MCC_"
+    model_config = SettingsConfigDict(env_prefix="MCC_")
 
 
 settings = Settings()
+
+
+def enforcement_problems(cfg: Settings) -> List[str]:
+    """Development-grade settings an enforcement runtime must not run with."""
+    problems = service_key_problems(api_key_name="MCC_API_KEY", api_key=cfg.api_key)
+    if not cfg.signing_key_path.strip():
+        problems.append("MCC_SIGNING_KEY_PATH is not set (ephemeral signing key)")
+    if not cfg.use_opa:
+        problems.append("MCC_USE_OPA=false selects the non-production local fallback policy")
+    if cfg.consensus_trust_config.strip() and cfg.governance_backend.strip().lower() != "redis":
+        problems.append("MCC_GOVERNANCE_BACKEND is not 'redis' (process-local replay state)")
+    return problems
+
+
+# Evaluated once at startup, before any key is generated. An unrecognized
+# MCC_DEPLOYMENT_MODE raises here too.
+if is_enforcement_mode():
+    refuse_development_settings(enforcement_problems(settings))
 
 
 # Canonical runtime release version comes from mcc_core.version (single source
@@ -295,6 +318,13 @@ class OPAAdapter:
             OPA_ERRORS.labels(reason="invalid_json").inc()
             logger.warning("OPA invalid JSON; fail closed | trace=%s", trace_id)
             return self._deny("OPA invalid JSON; fail closed")
+        except (TypeError, ValueError):
+            # R2: an input OPA cannot even receive (e.g. NaN/Infinity anywhere
+            # in ``args`` is not JSON-serializable) used to escape as an
+            # unhandled 500. It is a denial, never an error path.
+            OPA_ERRORS.labels(reason="unserializable_input").inc()
+            logger.warning("OPA input not serializable; fail closed | trace=%s", trace_id)
+            return self._deny("OPA input not serializable; fail closed")
 
         result = data.get("result")
         if not isinstance(result, dict):
@@ -326,6 +356,34 @@ class OPAAdapter:
 
 # ---------- Local Fallback Policy ----------
 
+def _payment_amount_violation(args: Mapping[str, Any]) -> Optional[str]:
+    """R2: engine-independent validation of a ``send_payment`` amount, run
+    BEFORE any policy engine (OPA or the local fallback) is consulted, so no
+    policy -- however it is written -- can turn a malformed amount into an
+    ALLOW token. Returns a reason when the amount is unusable, else ``None``.
+
+    A usable amount is present, is an ``int``/``float`` or a string that
+    parses to one, is not a bool (``True`` would otherwise read as ``1``),
+    and is finite and non-negative. Parseable numeric strings stay accepted
+    (pre-existing behaviour); what a policy then does with them is its own
+    decision (the canonical Rego requires a JSON number).
+    """
+    if "amount" not in args:
+        return "amount is required"
+    value = args["amount"]
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return f"amount must be a number, got {type(value).__name__}"
+    try:
+        number = float(value)
+    except OverflowError:
+        return "amount is outside the supported numeric range"
+    except (TypeError, ValueError):
+        return "amount is not a parseable number"
+    if not math.isfinite(number) or number < 0:
+        return "amount must be a finite, non-negative number"
+    return None
+
+
 class LocalFallbackPolicy:
     """
     Explicit non-production fallback.
@@ -341,7 +399,11 @@ class LocalFallbackPolicy:
 
         if req.intent == "send_payment":
             amount = float(req.args.get("amount", 0))
-            if amount <= 5000:
+            if not math.isfinite(amount) or amount < 0:
+                # R2: -inf and negatives would otherwise satisfy ``<= 5000``.
+                decision = Decision.DENY
+                reason = "local fallback: amount must be a finite, non-negative number"
+            elif amount <= 5000:
                 decision = Decision.ALLOW
                 reason = "local fallback: within safe limit"
             elif amount <= 10000:
@@ -699,7 +761,18 @@ class MCC:
             if cached is not None:
                 return cached
 
-        if settings.use_opa:
+        violation = (_payment_amount_violation(req.args)
+                     if req.intent == "send_payment" else None)
+        if violation is not None:
+            # R2: rejected before ANY policy engine sees it; still audited below.
+            policy_decision = PolicyDecision(
+                decision=Decision.DENY,
+                reason=f"input validation: {violation}; fail-closed",
+                constraints={},
+                policy_ref="input-validation",
+            )
+            policy_engine = "input-validation"
+        elif settings.use_opa:
             policy_decision = await self.opa.evaluate(
                 tenant=tenant,
                 trace_id=trace_id,

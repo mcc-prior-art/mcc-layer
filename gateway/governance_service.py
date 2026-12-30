@@ -38,8 +38,11 @@ from mcc_core import (
     Verdict,
     delegation_velocity_descriptor,
     delegation_velocity_limit,
+    hash_action,
     hash_payload,
 )
+from mcc_core.action_name import action_name_error, validate_action_name
+from mcc_core.mandate import MANDATE_TENANT_MODES, MANDATE_TENANT_STRICT, mandate_tenant_error
 from mcc_core.trusted_time import LocalTimeSource, TimeTrustError, TrustedTimeSource
 
 from .pre_execution_control import PreExecutionControl
@@ -93,6 +96,19 @@ class ExecOutcome:
     execution: Any = None
 
 
+def _invalid_action(action: Any) -> Optional[ExecOutcome]:
+    """R4: an action that violates the action-name contract
+    (``mcc_core.action_name``) is refused before anything else: no authority
+    evaluation, no token, no idempotency reservation, no actuator call. The
+    governed upstreams place the action into the outbound URL, so a name that
+    could change the request target never becomes executable authority. The
+    name is refused, never rewritten."""
+    error = action_name_error(action)
+    if error is None:
+        return None
+    return ExecOutcome("BLOCKED", f"INVALID_ACTION_NAME: {error}", decision="DENY")
+
+
 class GovernanceService:
     def __init__(
         self,
@@ -111,7 +127,23 @@ class GovernanceService:
         time_source: Optional[TrustedTimeSource] = None,
         delegation_verifier: Optional[DelegationVerifier] = None,
         integrity_monitor: Optional[Any] = None,
+        mandate_tenant_mode: Optional[str] = None,
     ) -> None:
+        # V05: tenant isolation for signed mandates is the default. Legacy
+        # (unscoped) acceptance of mandates without a tenant_id claim is an
+        # explicit server-side choice only: this argument, or the server's
+        # MCC_MANDATE_TENANT_MODE environment setting when the argument is
+        # omitted (never a request field). Unset -> strict. An unknown mode
+        # refuses to start.
+        if mandate_tenant_mode is None:
+            import os
+            mandate_tenant_mode = (os.environ.get("MCC_MANDATE_TENANT_MODE", "").strip()
+                                   or MANDATE_TENANT_STRICT)
+        if mandate_tenant_mode not in MANDATE_TENANT_MODES:
+            raise ValueError(
+                f"mandate_tenant_mode must be one of {MANDATE_TENANT_MODES}, "
+                f"got {mandate_tenant_mode!r}")
+        self.mandate_tenant_mode = mandate_tenant_mode
         self.engine = engine
         self.coordinator = coordinator
         # Clock-skew hardening (PR #122 round 3): the SINGLE source of
@@ -285,6 +317,9 @@ class GovernanceService:
         extra_auth_claims: Optional[Dict[str, Any]] = None,
         attestation: Optional[Dict[str, Any]] = None,
     ) -> ExecOutcome:
+        rejected = _invalid_action(action)
+        if rejected is not None:
+            return rejected
         try:
             now = await self._now()
         except TimeTrustError as exc:
@@ -308,6 +343,19 @@ class GovernanceService:
         )
         if decision.verdict not in (Verdict.ALLOW, Verdict.CONSTRAIN):
             return ExecOutcome("BLOCKED", decision.reason, decision=decision.verdict.value)
+
+        # V05: tenant binding. Only now, after authorize() has verified the
+        # signature, is the tenant_id claim issuer-asserted. It must equal
+        # THIS call's trusted tenant: the authenticated HTTP mount's
+        # server-side tenant, never a request field. Covers standing and
+        # approval-minted mandates on every route that consumes a mandate
+        # (/mandates/execute and, via execute_with_approval,
+        # /approvals/{id}/execute). Refused before any token, reservation,
+        # audit record or actuator call.
+        tenant_error = mandate_tenant_error(mandate, tenant_id=tenant_id,
+                                            mode=self.mandate_tenant_mode)
+        if tenant_error is not None:
+            return ExecOutcome("BLOCKED", tenant_error, decision="DENY")
 
         # The EXACT final payload that would be executable -- after any
         # mandate CONSTRAIN rewrite. This, not the pre-constraint proposal, is
@@ -356,9 +404,55 @@ class GovernanceService:
                 decision=decision.verdict.value,
             )
 
+        # R1 remediation -- approval-derived authority is bound to the exact
+        # approved operation on EVERY route that reaches this method
+        # (``/mandates/execute`` and ``/approvals/{id}/execute`` alike).
+        # ``decision.approval_binding`` comes only from the verified, signed
+        # mandate (MandateVerifier); it is never taken from the caller's
+        # choice of route or from ``extra_auth_claims``.
+        binding = decision.approval_binding
+        if binding is not None:
+            if binding["action_hash"] != hash_action(action):
+                return ExecOutcome(
+                    "BLOCKED", "APPROVAL_ACTION_MISMATCH: approval not for this action",
+                    decision="DENY",
+                )
+            if binding["payload_hash"] is None or binding["payload_hash"] != hash_payload(forward_context):
+                # The EXACT final executable payload (after any CONSTRAIN
+                # rewrite) must be the one the human approved: amount,
+                # currency, recipient, or any other field changed -> DENY.
+                return ExecOutcome(
+                    "BLOCKED", "APPROVAL_PAYLOAD_MISMATCH: approval not for this payload",
+                    decision="DENY",
+                )
+            if self.approvals is None or getattr(self.coordinator, "approvals", None) is None:
+                return ExecOutcome(
+                    "BLOCKED",
+                    "APPROVAL_CONSUMPTION_UNAVAILABLE: approval-minted mandate cannot be "
+                    "consumed single-use by this gateway; fail-closed",
+                    decision="DENY",
+                )
+            if binding["transaction_id"] != transaction_id:
+                return ExecOutcome(
+                    "BLOCKED", "TRANSACTION_MISMATCH: approval not for this transaction",
+                    decision="DENY",
+                )
+            claimed = (extra_auth_claims or {}).get("approval_id")
+            if claimed is not None and claimed != binding["approval_id"]:
+                return ExecOutcome(
+                    "BLOCKED", "APPROVAL_ID_MISMATCH: approval claim does not match the "
+                    "signed approval mandate; fail-closed",
+                    decision="DENY",
+                )
+
         auth_claims = dict(profile.auth_claims(forward_context))
         if extra_auth_claims:
             auth_claims.update(extra_auth_claims)
+        if binding is not None:
+            # Set LAST so nothing can override or drop it: the coordinator
+            # atomically consumes this approval (single-use, state, and
+            # action/transaction/payload binding) before any actuation.
+            auth_claims["approval_id"] = binding["approval_id"]
         token = self.engine.issue_token(
             verdict=decision.verdict.value, subject=actor, action=action,
             payload=forward_context, constraints=decision.constraints,
@@ -413,6 +507,9 @@ class GovernanceService:
         payment action profile has no recipient/amount/currency to check
         and is out of this module's scope.
         """
+        rejected = _invalid_action(action)
+        if rejected is not None:
+            return rejected
         if self.delegation_verifier is None:
             return ExecOutcome(
                 "BLOCKED", "delegation authority not configured; fail-closed", decision="DENY",
@@ -532,6 +629,14 @@ class GovernanceService:
         ttl_seconds: Optional[int] = None, tenant_id: Optional[str] = None,
         payload: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        # R4: an approval for an unusable action name is refused up front
+        # (ActionNameError, a ValueError) -- it could never execute.
+        validate_action_name(action)
+        # An omitted policy binding means "the policy in force here", never
+        # "any policy": the requester must not be able to opt its approval out
+        # of the policy-version check by leaving the field empty.
+        if policy_hash is None:
+            policy_hash = self.policy_hash
         request_id = await self.approvals.request(
             actor=actor, action=action, resource=resource, transaction_id=transaction_id,
             policy_hash=policy_hash, payload_hash=payload_hash, constraints=constraints,
@@ -552,10 +657,17 @@ class GovernanceService:
             "expires_at": rec.expires_at,
         }
 
-    async def approve(self, request_id: str) -> Optional[Dict[str, Any]]:
+    async def review_approval(self, request_id: str) -> Optional[Dict[str, Any]]:
+        """The full stored operation plus its review digest. Contains the raw
+        payload: operator boundary only, never the agent-facing status view."""
+        return await self.approvals.review(request_id)
+
+    async def approve(self, request_id: str, *,
+                      review_digest: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Human approval mints a scoped, signed, single-use approval mandate.
-        It does not execute anything."""
-        return await self.approvals.approve(request_id)
+        It does not execute anything. Raises ``ApprovalReviewError`` when the
+        review digest is wrong, or missing while required."""
+        return await self.approvals.approve(request_id, review_digest=review_digest)
 
     async def deny(self, request_id: str) -> bool:
         return await self.approvals.deny(request_id)
@@ -571,7 +683,10 @@ class GovernanceService:
     ) -> ExecOutcome:
         """Re-evaluate against the approval mandate and execute through the one
         coordinator path. The token carries the approval_id, so the coordinator
-        consumes the approval single-use at actuation. Delegates to
+        consumes the approval single-use at actuation. (Since the R1
+        remediation, ``execute_with_mandate`` derives and enforces that same
+        binding from the signed mandate itself, so presenting an approval
+        mandate on the plain mandate route is equally bound.) Delegates to
         ``execute_with_mandate``, so the PR-2 attestation gate applies here too
         -- there is exactly one place that calls ``issue_token`` for either."""
         approval_id = mandate.get("approval_id") if isinstance(mandate, dict) else None
@@ -649,6 +764,9 @@ class GovernanceService:
         authority for the nonce: it is resolved and re-bound here (unknown or
         expired -> fail closed), its nonce is used to verify the votes and issue
         the token, and the coordinator consumes it single-use before actuation."""
+        rejected = _invalid_action(action)
+        if rejected is not None:
+            return rejected
         try:
             now = await self._now()
         except TimeTrustError as exc:
@@ -729,6 +847,13 @@ class GovernanceService:
     async def _run(self, token, action, forward_context, actor, resource,
                    transaction_id, headers, tenant_id=None, consensus_votes=None,
                    evidence: Optional[Dict[str, Any]] = None) -> ExecOutcome:
+        # R4 defense in depth: every execute path converges here, BEFORE the
+        # coordinator (so before any idempotency reservation, velocity
+        # reservation, audit pre_actuation record or actuator call).
+        rejected = _invalid_action(action)
+        if rejected is not None:
+            return rejected
+
         async def executor():
             if self.upstream is None:
                 raise RuntimeError("no upstream configured")

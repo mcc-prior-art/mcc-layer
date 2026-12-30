@@ -159,6 +159,73 @@ miss, so it doubles as the CI smoke test (`smoke` job in
   invent, so it fails closed to **DENY** rather than forwarding something
   non-conforming. Richer, action-specific rewriting (e.g. currency, recipient
   allowlists) is future work.
+- **Unsupported constraint keys fail closed (R3 remediation).** Only
+  `max_<field>`, `min_<field>` and `allowed_<field>` exist, with exact
+  lowercase operators, a dotted `[A-Za-z0-9_-]` field path and typed bounds
+  (see `docs/SIGNED_MANDATES.md`). Any other key, or a malformed structure,
+  makes the whole constraint set invalid:
+  - signed and approval-minted mandates: `MALFORMED_MANDATE_CONSTRAINTS`
+    (DENY);
+  - config policy (`AuthorityModel`): DENY regardless of the policy's
+    `on_violation`;
+  - loading such a policy (`MandateRegistry`): refused at startup;
+  - `POST /approvals`: HTTP 422.
+
+  Before R3, such a key was silently ignored.
+- **Oversized numbers are unsupported, not exceptions (R3 follow-up).** An
+  integer outside the IEEE-754 double range, such as a 401-digit JSON
+  literal, cannot be compared, clamped or hashed in the double domain the
+  pipeline uses. Such an integer is never authorized or clamped. Where it
+  appears:
+  - in a constraint bound, it makes the set invalid, as above;
+  - as a constrained value, it is a violation and is never clamped;
+  - as a payment `amount`, robotics `force` or infrastructure `replicas`, it
+    is a `PROFILE_ERROR` DENY;
+  - in `main.py`, it is an input-validation DENY, before any policy engine
+    runs;
+  - as a delegation ceiling or amount, it is a DENY.
+
+  Before this fix, `math.isfinite()` and `float()` raised `OverflowError`:
+  HTTP 500 on `POST /approvals` and `/mandates/execute`, with no actuation.
+- **Numeric constraints require finite numbers (R2 remediation).** A
+  `max_`/`min_` value or bound that is NaN, `+inf` or `-inf` is a violation.
+  It is never clamped, so it fails closed to **DENY**. Every ordered
+  comparison with NaN is False, so before this fix NaN read as "within the
+  cap". A `max_<field>` with no explicit `min_<field>` also bounds a
+  non-negative quantity: a value below `0` is a violation and is never
+  "clamped up". An explicit `min_<field>` sets the lower bound instead, and
+  may be negative. The payment profile rejects a non-finite or negative
+  `amount`, including the strings `"nan"`, `"inf"` and `"-1e9"` that `float()`
+  would otherwise accept. Delegation and the `main.py` local-fallback policy
+  apply the same finite / non-negative rule. Valid boundaries are unchanged:
+  `0`, the exact cap, and a finite over-cap value still CONSTRAINs to the cap.
+  A **boolean is not a number**. Before the fix, `true`/`false` were checked
+  as `1`/`0` while the actuator received the boolean itself. A payment amount
+  that is a bool, `null`, a list or object, or an unparseable string is now a
+  clean `PROFILE_ERROR` DENY instead of an unhandled exception. Parseable
+  numeric strings such as `"4999.99"` and `"1_000"` still work, and the parsed
+  value is what executes. `main.py` validates a `send_payment` amount (present,
+  numeric, finite, non-negative, not a bool) **before** OPA or the local
+  fallback is consulted, so no policy engine can turn a malformed amount into
+  an ALLOW token. NaN or Infinity anywhere in `args` is no longer an HTTP 500
+  from the OPA adapter: it is a DENY. The canonical `policies/mcc.rego`
+  ALLOW/ESCALATE payment rules require `is_number(amount)`, and ALLOW also
+  requires `amount >= 0`. That Rego change is checked statically here: no OPA
+  binary runs in this repo's test suite or CI.
+- **Action names are identifiers, not URL fragments (R4 remediation).** The
+  governed upstreams POST to `{base}/{action}`. An action must therefore be
+  dot-separated ASCII `[A-Za-z0-9_-]` segments, at most 128 characters
+  (`mcc_core.action_name`). Anything else is `INVALID_ACTION_NAME` (DENY),
+  refused before authority evaluation and again inside each URL-building
+  upstream, with zero outbound requests.
+
+  This is not encoding: a Starlette receiver decodes `%2F` back into `/`. The
+  egress proxy (`/v1/http/execute`) is unaffected: its action is the fixed
+  `http.egress`, and its URL is the governed, SSRF-checked object itself. The
+  MVP interceptor (§4) maps the request path *to* an action through
+  operator-configured `Route` globs; it never builds a URL from an action.
+  Note that an `fnmatch` `*` in such a glob also matches `/`. That is tracked
+  separately and not changed by R4.
 - **Replay protection backend is selectable.** The proxy's `ExecutionGate`
   picks its nonce registry from the environment (`nonce_registry_from_env`):
   `MCC_NONCE_BACKEND=memory` (default) uses the single-process

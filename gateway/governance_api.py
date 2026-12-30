@@ -114,6 +114,32 @@ class ApprovalStatusResponse(_Strict):
     expires_at: int
 
 
+class ApprovalReviewResponse(_Strict):
+    """Operator-only: everything the approval would authorize."""
+    schema_: str = Field(alias="schema")
+    request_id: str
+    state: str
+    tenant_id: Optional[str] = None
+    actor: str
+    action: str
+    action_hash: str
+    resource: Optional[str] = None
+    transaction_id: Optional[str] = None
+    policy_hash: Optional[str] = None
+    payload: Dict[str, Any]
+    payload_hash: Optional[str] = None
+    constraints: Dict[str, Any]
+    created_at: int
+    expires_at: int
+    review_digest: str
+
+
+class ApprovalApproveRequest(_Strict):
+    # The review_digest returned by GET /approvals/{id}/review. Always checked
+    # when present; mandatory when the server requires review.
+    review_digest: Optional[str] = None
+
+
 class ApprovalDecisionResponse(_Strict):
     request_id: str
     state: str
@@ -265,18 +291,32 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
 
     @app.post("/approvals", response_model=ApprovalCreateResponse)
     async def create_approval(req: ApprovalCreateRequest, tenant: str = Depends(require_agent)):
-        out = await service.create_approval(
-            actor=req.actor, action=req.action, resource=req.resource,
-            transaction_id=req.transaction_id, policy_hash=req.policy_hash,
-            payload_hash=req.payload_hash, constraints=req.constraints,
-            ttl_seconds=req.ttl_seconds,
-            # The trusted, server-resolved tenant identity (never a request
-            # field -- see require_agent) and the exact requested payload,
-            # stored verbatim so a configured independent AuthorityPolicy can
-            # evaluate the real operation at approve()-time rather than
-            # trusting anything supplied there.
-            tenant_id=tenant, payload=req.payload,
-        )
+        from mcc_core.authority import constraint_errors
+        bad = constraint_errors(req.constraints)
+        if bad:
+            # R3: a controlled rejection, never an HTTP 500 or a silent skip.
+            raise HTTPException(status_code=422, detail="INVALID_CONSTRAINTS: " + "; ".join(bad))
+        from mcc_core.action_name import action_name_error
+        bad_action = action_name_error(req.action)
+        if bad_action:
+            # R4: a controlled rejection before any record exists.
+            raise HTTPException(status_code=422, detail="INVALID_ACTION_NAME: " + bad_action)
+        from mcc_core.approvals import ApprovalTTLError
+        try:
+            out = await service.create_approval(
+                actor=req.actor, action=req.action, resource=req.resource,
+                transaction_id=req.transaction_id, policy_hash=req.policy_hash,
+                payload_hash=req.payload_hash, constraints=req.constraints,
+                ttl_seconds=req.ttl_seconds,
+                # The trusted, server-resolved tenant identity (never a request
+                # field -- see require_agent) and the exact requested payload,
+                # stored verbatim so a configured independent AuthorityPolicy can
+                # evaluate the real operation at approve()-time rather than
+                # trusting anything supplied there.
+                tenant_id=tenant, payload=req.payload,
+            )
+        except ApprovalTTLError as exc:
+            raise HTTPException(status_code=422, detail=f"INVALID_TTL: {exc}")
         return ApprovalCreateResponse(**out)
 
     @app.get("/approvals/{request_id}", response_model=ApprovalStatusResponse)
@@ -286,9 +326,24 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
             raise HTTPException(status_code=404, detail="approval not found")
         return ApprovalStatusResponse(**rec)
 
+    @app.get("/approvals/{request_id}/review", response_model=ApprovalReviewResponse)
+    async def review_approval(request_id: str, _=Depends(require_operator)):
+        # Operator boundary: the view carries the raw payload, which the
+        # agent-facing status above deliberately omits.
+        view = await service.review_approval(request_id)
+        if view is None:
+            raise HTTPException(status_code=404, detail="approval not found")
+        return ApprovalReviewResponse(**view)
+
     @app.post("/approvals/{request_id}/approve", response_model=ApprovalDecisionResponse)
-    async def approve(request_id: str, _=Depends(require_operator)):
-        mandate = await service.approve(request_id)
+    async def approve(request_id: str, req: Optional[ApprovalApproveRequest] = None,
+                      _=Depends(require_operator)):
+        from mcc_core.approvals import ApprovalReviewError
+        try:
+            mandate = await service.approve(
+                request_id, review_digest=req.review_digest if req else None)
+        except ApprovalReviewError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
         if mandate is None:
             rec = await service.get_approval(request_id)
             state = rec["state"] if rec else "NOT_FOUND"
@@ -310,6 +365,17 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
     @app.post("/approvals/{request_id}/execute", response_model=ExecuteResponse)
     async def execute_with_approval(request_id: str, req: ApprovalExecuteRequest,
                                     tenant: str = Depends(require_agent)):
+        # R1 defense-in-depth: the path names the approval being exercised;
+        # the presented mandate must be the one minted for exactly it. (The
+        # authoritative binding is enforced in GovernanceService /
+        # EnforcementCoordinator; this only rejects an inconsistent request
+        # before any authority is evaluated.)
+        presented = req.mandate.get("approval_id") if isinstance(req.mandate, dict) else None
+        if presented != request_id:
+            return ExecuteResponse(
+                status="BLOCKED", decision="DENY",
+                reason="APPROVAL_ID_MISMATCH: mandate was not minted for this approval request",
+            )
         out = await service.execute_with_approval(
             mandate=req.mandate, actor=req.actor, action=req.action, resource=req.resource,
             context=req.context, transaction_id=req.transaction_id,
@@ -358,9 +424,15 @@ def mount_consensus_routes(app: FastAPI, service: GovernanceService, *, api_key:
 def _httpx_upstream(base: str, timeout: float = 10.0):
     import httpx
 
+    from mcc_core.action_name import action_endpoint_url
+
     async def upstream(action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        # R4: the action is one validated path segment; ActionNameError is
+        # raised BEFORE any connection (GovernanceService rejects such an
+        # action earlier still -- this is the sink's own defense).
+        url = action_endpoint_url(base, action)
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(f"{base.rstrip('/')}/{action}", json=payload)
+            resp = await client.post(url, json=payload)
             try:
                 body = resp.json()
             except Exception:
@@ -385,13 +457,16 @@ def build_governance_service(
         ProfileRegistry,
         SigningKey,
         VelocityLimit,
+        approval_max_ttl_from_env,
         approval_registry_from_env,
+        approval_require_review_from_env,
         challenge_registry_from_env,
         idempotency_registry_from_env,
         nonce_registry_from_env,
         revocation_registry_from_env,
         velocity_registry_from_env,
     )
+    from mcc_core.deployment_mode import EnforcementConfigError, is_enforcement_mode
     from mcc_core.trusted_time import trusted_time_source_from_env
 
     from .pilot_policy import PILOT_VELOCITY
@@ -411,6 +486,9 @@ def build_governance_service(
     approver_kid = env.get("MCC_APPROVER_KEY_ID", "mcc-approver-1")
     if approver_path:
         approver_key = SigningKey.from_pem_file(approver_path, approver_kid)
+    elif is_enforcement_mode(env):
+        raise EnforcementConfigError(
+            ["MCC_APPROVER_SIGNING_KEY_PATH is not set (ephemeral approval signer)"])
     else:
         approver_key = SigningKey.generate(approver_kid)
     # The gateway is itself the approval issuer: trust its approver public key
@@ -442,7 +520,11 @@ def build_governance_service(
 
     authority_policy = authority_policy_from_env(env)
     approvals = ApprovalService(approval_registry_from_env(env), approver_key,
-                                authority_policy=authority_policy, time_source=time_source)
+                                authority_policy=authority_policy, time_source=time_source,
+                                max_ttl_seconds=approval_max_ttl_from_env(env),
+                                require_review=approval_require_review_from_env(
+                                    env, has_authority_policy=authority_policy is not None),
+                                audit=audit)
 
     limits = {pat: [VelocityLimit.from_config(i) for i in items]
               for pat, items in PILOT_VELOCITY.items()}
@@ -585,7 +667,30 @@ def build_governance_service(
         pre_execution_control=pre_execution_control, time_source=time_source,
         delegation_verifier=delegation_verifier,
         integrity_monitor=integrity_monitor,
+        mandate_tenant_mode=_mandate_tenant_mode_from_env(env),
     )
+
+
+def _mandate_tenant_mode_from_env(env) -> str:
+    """V05: MCC_MANDATE_TENANT_MODE, a server-side setting only.
+
+    * unset / ``strict`` (default): every signed mandate must carry a tenant_id
+      equal to this gateway's tenant (tenant isolation).
+    * ``legacy-unscoped``: explicit compatibility for mandates issued without a
+      tenant_id. Such mandates are accepted in ANY tenant, so this mode does
+      NOT provide tenant isolation for them. A mandate that carries the claim
+      is still enforced.
+
+    Any other value refuses startup (fail-closed); it is never silently
+    defaulted."""
+    from mcc_core.mandate import MANDATE_TENANT_MODES, MANDATE_TENANT_STRICT
+
+    raw = env.get("MCC_MANDATE_TENANT_MODE", "").strip()
+    mode = raw or MANDATE_TENANT_STRICT
+    if mode not in MANDATE_TENANT_MODES:
+        raise ValueError(
+            f"MCC_MANDATE_TENANT_MODE={raw!r} is invalid; expected one of {MANDATE_TENANT_MODES}")
+    return mode
 
 
 def _env_flag(env, name: str) -> bool:

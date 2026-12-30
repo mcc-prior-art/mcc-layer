@@ -50,6 +50,47 @@ audit-before-actuation) → upstream. Any failure → `status: "BLOCKED"` (or
 `"EXECUTION_FAILED"` if the executor raised after authorization) and the
 upstream is never reached.
 
+**Tenant binding (V05 remediation).**
+- **Rule:** in the default strict tenant mode, the mandate must carry a signed
+  `tenant_id` equal to this gateway's tenant. That tenant comes from the
+  authenticated mount (`MCC_GATEWAY_TENANT_ID`), never from the request body.
+  The strict schema rejects a body `tenant_id` with HTTP 422.
+- **Refusals:** missing, empty, malformed or mismatched → `status: "BLOCKED"`,
+  `decision: "DENY"`, with reason `MANDATE_TENANT_MISSING`,
+  `MANDATE_TENANT_MALFORMED` or `MANDATE_TENANT_MISMATCH`. Nothing reaches the
+  coordinator or the upstream.
+- **Approvals:** approval-minted mandates carry the request's tenant and are
+  enforced the same way on `/approvals/{id}/execute`.
+- **Legacy:** `MCC_MANDATE_TENANT_MODE=legacy-unscoped` (server-side only)
+  accepts claimless mandates and provides no tenant isolation for them.
+- **Limit:** within one tenant, the agent API key authenticates the tenant, not
+  an individual agent. `actor` is still a caller-supplied value checked
+  against the mandate's `subject`.
+
+**Action names (R4 remediation).** The shipped governed upstreams POST to
+`{base}/{action}`, so `action` must follow the action-name contract in
+`mcc_core.action_name`:
+- one or more dot-separated segments of ASCII `[A-Za-z0-9_-]`;
+- the name starts with a letter or digit;
+- at most 128 characters.
+
+For example: `send_payment`, `http.egress`, `github.create_issue`.
+
+Anything else is refused on every execute route (`/mandates/execute`,
+`/approvals/{id}/execute`, `/consensus/execute`, and the delegation service)
+with `status: "BLOCKED"`, `decision: "DENY"`, `reason: "INVALID_ACTION_NAME: …"`.
+That includes:
+- `/`, `\`, `?`, `#`, `%`, `;`, `:`, `@`;
+- whitespace, control characters and non-ASCII;
+- an empty name, `.` / `..`, and a leading, trailing or doubled dot.
+
+The refusal happens before the authority, the token, any idempotency or
+velocity reservation, the audit record, and the upstream. The name is never
+encoded or stripped into a different action. Each URL-building upstream also
+refuses such a name before opening a connection. Before R4, a wildcard scope
+such as `pay_*` authorized `pay_x/../../admin/wipe`, which the HTTP client
+sent as `POST /admin/wipe`.
+
 ### `GET /mandates/{mandate_id}/revocation` (agent)
 → `{ "mandate_id": "mdt-…", "status": "ACTIVE" | "REVOKED" | "UNAVAILABLE" }`
 
@@ -67,7 +108,8 @@ upstream is never reached.
 |---|---|---|
 | `POST` | `/approvals` | agent — create a `PENDING` request |
 | `GET` | `/approvals/{id}` | agent — status (non-sensitive) |
-| `POST` | `/approvals/{id}/approve` | operator — mints the signed single-use mandate |
+| `GET` | `/approvals/{id}/review` | operator — the exact stored operation + `review_digest` (raw payload; never served to the agent key) |
+| `POST` | `/approvals/{id}/approve` | operator — mints the signed single-use mandate; body `{"review_digest": "…"}` |
 | `POST` | `/approvals/{id}/deny` | operator — terminal |
 | `POST` | `/approvals/{id}/invalidate` | operator |
 | `POST` | `/approvals/{id}/execute` | agent — consume single-use + execute |
@@ -76,7 +118,16 @@ Operator workflow:
 
 1. The agent's proposal evaluates to `ESCALATE` → `POST /approvals` with the
    operation's `actor/action/resource/transaction_id/policy_hash/payload_hash`.
-2. An operator reviews and `approve`s (returns a scoped, signed, single-use
+   Optional `constraints` must follow the constraint contract
+   (`docs/SIGNED_MANDATES.md`); an unsupported or malformed set is rejected
+   with **HTTP 422** `INVALID_CONSTRAINTS` and no request is created (R3).
+   An `action` outside the action-name contract (see `POST /mandates/execute`)
+   is rejected with **HTTP 422** `INVALID_ACTION_NAME`, again with no request
+   created (R4). A `ttl_seconds` above the server's ceiling
+   (`MCC_APPROVAL_MAX_TTL_SECONDS`, default 3600) is rejected with **HTTP 422**
+   `INVALID_TTL`. An omitted `policy_hash` is bound to the gateway's current one.
+2. An operator reads `GET /approvals/{id}/review` and `approve`s with its
+   `review_digest` (returns a scoped, signed, single-use
    approval mandate) or `deny`s (terminal). **Approval does not execute.**
 3. The agent calls `/approvals/{id}/execute` with the mandate; the coordinator
    consumes the approval single-use at actuation and executes.
@@ -149,6 +200,9 @@ Backends are env-selected and fail-closed with no silent fallback:
 | forged mandate / approval | Ed25519 signature over all claims; untrusted kid → `UNKNOWN_KID` |
 | mandate / approval substitution | `mandate_id` / `approval_id` bound into the token; consume binds action_hash/transaction/payload |
 | actor / resource / action substitution | mandate subject & scopes; gate binding; payload_hash |
+| mandate or approval used in another tenant | signed `tenant_id` must equal the mount's server-side tenant (strict mode, default) → `MANDATE_TENANT_*`; `ApprovalService.consume` refuses another tenant's approval (V05) |
+| copied mandate presented by another agent of the SAME tenant | **not prevented**: the gateway authenticates the tenant, not individual agents; `actor` is caller-supplied. Requires a per-agent identity / proof-of-possession contract (not implemented) |
+| action name altering the upstream URL (traversal, query/fragment, CR/LF, encoded or absolute forms) | action-name contract enforced before authority/token/reservation and again at each URL-building upstream → `INVALID_ACTION_NAME`, zero outbound requests (R4) |
 | transaction substitution | `transaction_id` in token + approval record |
 | policy drift | mandate `policy_hash` binding → `POLICY_BINDING_MISMATCH` |
 | replay / double-consume | nonce (token) + idempotency (operation) + single-use approval (atomic `SET NX`) |

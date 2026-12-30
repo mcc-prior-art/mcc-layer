@@ -1,0 +1,20 @@
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only: [/usr, /lib, /opt/mcc, /etc, /proc, /dev/urandom]
+  read_write: [/tmp, /dev/null]
+landlock:
+  compatibility: best_effort
+network_policies:
+  mcc_public_control:
+    endpoints:
+      - host: raw.githubusercontent.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow:
+              method: GET
+              path: /mcc-prior-art/mcc-layer/93ab4d15876c19c4ca4123696da0e3b5d5ada158/examples/openshell_agent365/agent365.json
+    binaries:
+      - path: /usr/bin/curl

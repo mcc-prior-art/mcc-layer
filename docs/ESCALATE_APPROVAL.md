@@ -67,6 +67,41 @@ At actuation `ApprovalService.consume` additionally rejects a mismatched
 a second consume of the same approval is `already consumed (replay)`. Expired,
 reused, altered, or non-`APPROVED` approvals all fail closed.
 
+### Route-independent enforcement (R1 remediation)
+
+The approval binding is a property of the **signed mandate**, not of the route
+it is presented on. The approver key is trusted in the same `TrustSet` as
+ordinary mandate issuers, so an approval-minted mandate also verifies on
+`POST /mandates/execute`. Before the R1 fix, only `execute_with_approval` put
+`approval_id` into the decision token, so the same mandate on the plain
+mandate route ran as a reusable standing grant: no payload binding, no
+single-use consume, and no invalidation check (internal red-team cases V05,
+V16 ×3).
+
+Now:
+
+* `MandateVerifier` derives the approval binding from the signature-covered
+  claims (`approval_id`, `single_use`, `action_hash`, `payload_hash`,
+  `transaction_id`). If any one is present, all must be present and
+  well-formed, with `single_use == true`. Otherwise →
+  `MALFORMED_APPROVAL_MANDATE`. A partial binding is never downgraded to a
+  standing grant. `MandateAuthority` returns the binding on its decision.
+* `GovernanceService.execute_with_mandate`, which both execute routes go
+  through, rejects a different action (`APPROVAL_ACTION_MISMATCH`), any final
+  executable payload whose hash after a CONSTRAIN rewrite is not the approved
+  `payload_hash` (`APPROVAL_PAYLOAD_MISMATCH`), and a different
+  `transaction_id`. It fails closed if no approval service can consume the
+  approval, and always writes the mandate's own
+  `approval_id` into the token's `auth_claims`. That claim is written last,
+  so nothing can override it.
+* `EnforcementCoordinator` atomically consumes that approval before actuation.
+  A token that names an `approval_id` on a coordinator with no
+  `ApprovalService` is `BLOCKED`, not executed.
+* `POST /approvals/{request_id}/execute` additionally requires the mandate's
+  `approval_id` to equal the path `request_id`.
+
+Tests: `tests/test_r1_approval_mandate_binding_http.py`.
+
 ## Service boundary (API)
 
 `ApprovalService` is the clean boundary for requesting, recording, approving,
@@ -94,6 +129,43 @@ is therefore tied to *execution*, not merely to re-evaluation.
 3. The agent re-submits with the mandate; MCC re-evaluates → `ALLOW`/`CONSTRAIN`
    → token → gate → coordinator consumes the approval → execute.
 4. Audit records every transition and an audit-before-actuation entry.
+
+## What the operator sees, and proves it was shown
+
+`GET /approvals/{id}/review` (egress proxy: `GET /v1/approvals/{id}/review`)
+returns the full server-stored operation to the **operator** credential:
+actor, action, resource, transaction, tenant, `payload`, `constraints`, policy
+and payload hashes, creation and expiry times. It also returns `review_digest`,
+the canonical SHA-256 over exactly those fields. The agent-facing
+`GET /approvals/{id}` is unchanged and still omits the payload.
+
+The operator returns that digest when approving:
+`POST /approvals/{id}/approve` with `{"review_digest": "sha256:…"}`.
+
+* Wrong digest → **409** `REVIEW_DIGEST_MISMATCH`. Always checked when supplied.
+* No digest while review is required → **409** `REVIEW_DIGEST_REQUIRED`.
+* In both cases the request stays `PENDING` and nothing is minted.
+* `approve()` also refuses a record whose stored payload does not match its
+  stored `payload_hash`.
+
+| Env | Default | Notes |
+|---|---|---|
+| `MCC_APPROVAL_REQUIRE_REVIEW` | on in `MCC_DEPLOYMENT_MODE=enforcement` when no `AuthorityPolicy` is configured; otherwise off | cannot be turned off in that enforcement case: startup is refused |
+| `MCC_APPROVAL_MAX_TTL_SECONDS` | `3600` | ceiling on the agent-requested `ttl_seconds`; larger values are rejected, not clamped; an invalid setting refuses startup |
+
+Approve, deny, and invalidate are written to the audit chain as
+`kind=approval_decision`. An approval is recorded (`APPROVE_AUTHORIZED`)
+**before** the state change, and if it cannot be recorded no mandate is
+minted. Deny and invalidate remove authority, so they are not blocked by an
+unavailable audit log. Records hold hashes, never the raw payload.
+
+**Limits.** The digest proves which operation the approver's client was given,
+not that a person read it. All operators share one operator key, so the audit
+record does not identify which person approved, and four-eyes approval cannot
+be enforced yet. The TypeScript `approveAsOperator` helper does not send a
+digest, so it is refused where review is required.
+
+Tests: `tests/test_approval_operator_review.py`.
 
 ## Independent authority-side policy (unattended ESCALATE)
 
@@ -147,13 +219,32 @@ subsequent `execute` call with its own credential).
 | `MCC_REDIS_URL` | *(unset)* | required when backend is `redis` |
 
 `RedisApprovalRegistry` makes the request store and single-use consume durable
-and cross-instance (consume is an atomic `SET NX`, so exactly one instance can
-consume an approval). Selecting `redis` without `MCC_REDIS_URL` raises at
+and cross-instance. Consumption is a single atomic Redis Lua script
+(`_CONSUME_LUA` in `src/mcc_core/approvals.py`). In one round trip, with no
+other command able to interleave, it:
+
+* reads the record;
+* returns `already consumed (replay)` if the record is already `CONSUMED`;
+* returns `approval expired` if the record is `APPROVED` but
+  `now >= expires_at`;
+* rejects any other non-`APPROVED` state, such as `DENIED` or `INVALIDATED`;
+* otherwise writes `state = CONSUMED`, re-applying only the *remaining* TTL.
+
+There is no separate `:consumed` side key: the record's own `state` field is
+the single source of truth. So exactly one instance can consume an approval,
+and a concurrent `deny`/`invalidate` cannot be overwritten. Those transitions
+are atomic Lua compare-and-swaps too (`_SET_STATE_LUA`). Any Redis error,
+timeout, or unexpected reply fails closed. The action, transaction, and
+payload binding is checked in `ApprovalService.consume()` before this atomic
+state transition. Selecting `redis` without `MCC_REDIS_URL` raises at
 startup — no silent fallback. Approver public keys go into the verifier trust
 set (see `docs/SIGNED_MANDATES.md`).
 
 ## Backward compatibility
 
-Additive. Tokens issued without an approval are unaffected; the coordinator's
-consume step is a no-op unless an `ApprovalService` is configured and a token
-carries `auth_claims.approval_id`.
+Additive. Tokens issued without an approval are unaffected, and so are
+ordinary (non-approval) mandates on `/mandates/execute`. Since the R1 fix, a
+token that carries `auth_claims.approval_id` on a coordinator with no
+`ApprovalService` is `BLOCKED` (fail-closed); previously the consume step was
+silently skipped. An approval-minted mandate presented on `/mandates/execute`
+is now consumed single-use, exactly as on `/approvals/{id}/execute`.
