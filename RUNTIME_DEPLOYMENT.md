@@ -151,6 +151,7 @@ With `MCC_DEPLOYMENT_MODE=enforcement` each service refuses to start when:
 | all three | an API key that is empty, published in this repository (`demo-key`, `agent-key`, …), a `change-me…` placeholder, or shorter than 16 characters; no persistent signing key |
 | gateway, egress proxy | a set operator key that fails the same check or equals the agent key |
 | gateway | `MCC_GATEWAY_MODE` other than `inline`; no `MCC_APPROVER_SIGNING_KEY_PATH` |
+| every service that reads them | `MCC_AGENT_IDENTITY_MODE=legacy-shared-key`; `MCC_MANDATE_TENANT_MODE=legacy-unscoped` |
 | `main.py` | `MCC_USE_OPA=false`; consensus configured with a `MCC_GOVERNANCE_BACKEND` other than `redis` |
 | egress proxy | plain HTTP allowed, or `MCC_EGRESS_ALLOW_LOOPBACK` on |
 
@@ -160,7 +161,7 @@ returned as `inline` with `enforce=true`. `reference` mode is unchanged.
 **Not covered.** The checks reject known-bad values; they do not measure key
 strength. `MCC_APPROVAL_BACKEND`, `MCC_VELOCITY_BACKEND` and
 `MCC_CHALLENGE_BACKEND` may still be `memory`. The egress proxy's approval
-signer is always generated at startup. The MVP interceptor and the deprecated
-`server/app.py` have no such check.
+signer is always generated at startup. The MVP interceptor checks only the
+identity mode, and the deprecated `server/app.py` has no such check.
 
 None of these conditions are configurable to fail open.
