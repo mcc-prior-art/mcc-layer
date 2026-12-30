@@ -154,14 +154,28 @@ class MCCClient:
         return Approval(request_id=str(data.get("request_id", "")),
                         state=str(data.get("state", "")), mandate=data.get("mandate"))
 
+    def review_approval(self, approval: Union[Approval, str], *,
+                        correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        """Operator action: the exact stored operation an approval would
+        authorize (payload, constraints, expiry) and its ``review_digest``.
+        Requires the operator key."""
+        request_id = approval.request_id if isinstance(approval, Approval) else approval
+        return self._t.get(f"/approvals/{request_id}/review", operator=True,
+                           correlation_id=correlation_id)
+
     def approve(self, approval: Union[Approval, str], *,
+                review_digest: Optional[str] = None,
                 correlation_id: Optional[str] = None) -> Approval:
         """Operator action: grant a pending approval (mints a single-use mandate).
 
         Requires the operator key. This is a distinct, human-authority action —
-        the SDK never approves automatically."""
+        the SDK never approves automatically. Pass the ``review_digest`` from
+        ``review_approval()`` once the operation has been shown to the approver;
+        a server that requires review refuses without it, and the SDK never
+        fetches it on the caller's behalf."""
         request_id = approval.request_id if isinstance(approval, Approval) else approval
-        data = self._t.post(f"/approvals/{request_id}/approve", {}, operator=True,
+        body: Dict[str, Any] = {} if review_digest is None else {"review_digest": review_digest}
+        data = self._t.post(f"/approvals/{request_id}/approve", body, operator=True,
                             correlation_id=correlation_id)
         return Approval(request_id=str(data.get("request_id", request_id)),
                         state=str(data.get("state", "")), mandate=data.get("mandate"))

@@ -173,7 +173,11 @@ class EgressRuntime:
         # auto-approval (PROPOSAL != PERMISSION): None unless
         # MCC_EGRESS_AUTHORITY_POLICY_CONFIG is set. Fails closed at startup
         # (raises) if set but the file is missing/malformed.
-        from mcc_core import authority_policy_from_env
+        from mcc_core import (
+            approval_max_ttl_from_env,
+            approval_require_review_from_env,
+            authority_policy_from_env,
+        )
 
         authority_policy = authority_policy_from_env(
             env, var_name="MCC_EGRESS_AUTHORITY_POLICY_CONFIG")
@@ -196,6 +200,9 @@ class EgressRuntime:
             consensus_threshold=settings.consensus_threshold,
             trusted_evaluators=trusted_evaluators,
             authority_policy=authority_policy,
+            approval_max_ttl_seconds=approval_max_ttl_from_env(env),
+            approval_require_review=approval_require_review_from_env(
+                env, has_authority_policy=authority_policy is not None),
         )
         # The operator-approve/deny capability is a SEPARATE object from
         # ``self.client`` (the proposer-facing surface: evaluate/request_approval/
