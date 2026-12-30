@@ -39,7 +39,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
@@ -70,6 +70,11 @@ from mcc_core import (
     redis_client_from_env,
 )
 from mcc_core import redis_keys
+from mcc_core.deployment_mode import (
+    is_enforcement_mode,
+    refuse_development_settings,
+    service_key_problems,
+)
 
 
 # ---------- Settings ----------
@@ -117,11 +122,28 @@ class Settings(BaseSettings):
     # run in base mode.
     require_governance: bool = False
 
-    class Config:
-        env_prefix = "MCC_"
+    model_config = SettingsConfigDict(env_prefix="MCC_")
 
 
 settings = Settings()
+
+
+def enforcement_problems(cfg: Settings) -> List[str]:
+    """Development-grade settings an enforcement runtime must not run with."""
+    problems = service_key_problems(api_key_name="MCC_API_KEY", api_key=cfg.api_key)
+    if not cfg.signing_key_path.strip():
+        problems.append("MCC_SIGNING_KEY_PATH is not set (ephemeral signing key)")
+    if not cfg.use_opa:
+        problems.append("MCC_USE_OPA=false selects the non-production local fallback policy")
+    if cfg.consensus_trust_config.strip() and cfg.governance_backend.strip().lower() != "redis":
+        problems.append("MCC_GOVERNANCE_BACKEND is not 'redis' (process-local replay state)")
+    return problems
+
+
+# Evaluated once at startup, before any key is generated. An unrecognized
+# MCC_DEPLOYMENT_MODE raises here too.
+if is_enforcement_mode():
+    refuse_development_settings(enforcement_problems(settings))
 
 
 # Canonical runtime release version comes from mcc_core.version (single source
