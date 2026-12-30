@@ -130,6 +130,7 @@ TTL.
 | `MCC_DEPLOYMENT_MODE=enforcement` with `MCC_IDEMPOTENCY_BACKEND=memory` (explicit or default) | startup error (`IdempotencyConfigError`); no silent downgrade to per-process, non-durable logical-operation state |
 | `MCC_DEPLOYMENT_MODE=enforcement` with `MCC_REVOCATION_BACKEND=memory` (explicit or default) | startup error (`RevocationConfigError`); a revoked-but-not-yet-expired mandate must not become valid again after a restart or on an instance that never observed the revocation |
 | `MCC_DEPLOYMENT_MODE=enforcement` for `python -m mcc_attester_service` with no/invalid/test `MCC_ATTESTER_PROVIDER_CLASS` | startup refused (`AttesterServiceConfigError`); the `DeterministicTestProvider` is never silently substituted |
+| `MCC_DEPLOYMENT_MODE=enforcement` with development settings in the gateway, `main.py` or the egress proxy | startup refused (`EnforcementConfigError`, listing every problem, never a key value); see *Enforcement startup checks* |
 | Unknown issuer / unknown kid / disabled issuer / expired or revoked key | mandate verification denies with the specific trust status |
 | Operator action without/with wrong `X-Operator-Key` | 403 (operator boundary), never executed |
 | Governed execution with unverifiable mandate/approval | BLOCKED before the upstream is reached (no second execution path) |
@@ -138,5 +139,26 @@ TTL.
 | Executor raises after durable dispatch commitment, or succeeds but `EXECUTED` cannot be durably persisted | idempotency key marked `UNKNOWN` (never freed/released); reported fail-closed as `EXECUTION_FAILED`; blocks every further admission on that key until independently verified positive evidence resolves it (see `docs/DURABLE_OPERATION_SAFETY.md`) |
 | Substituted actor / resource / transaction / beneficiary / amount / currency | `BINDING_MISMATCH` or `PAYLOAD_HASH_MISMATCH` → rejected at the gate |
 | Token expired / nbf in future / wrong audience / unknown kid / any hash mismatch | rejected at the gate |
+
+### Enforcement startup checks
+
+With `MCC_DEPLOYMENT_MODE=enforcement` each service refuses to start when:
+
+| Service | Refused |
+|---|---|
+| all three | an API key that is empty, published in this repository (`demo-key`, `agent-key`, …), a `change-me…` placeholder, or shorter than 16 characters; no persistent signing key |
+| gateway, egress proxy | a set operator key that fails the same check or equals the agent key |
+| gateway | `MCC_GATEWAY_MODE` other than `inline`; no `MCC_APPROVER_SIGNING_KEY_PATH` |
+| `main.py` | `MCC_USE_OPA=false`; consensus configured with a `MCC_GOVERNANCE_BACKEND` other than `redis` |
+| egress proxy | plain HTTP allowed, or `MCC_EGRESS_ALLOW_LOOPBACK` on |
+
+In this mode the gateway also ignores a per-request `mode`: every verdict is
+returned as `inline` with `enforce=true`. `reference` mode is unchanged.
+
+**Not covered.** The checks reject known-bad values; they do not measure key
+strength. `MCC_APPROVAL_BACKEND`, `MCC_VELOCITY_BACKEND` and
+`MCC_CHALLENGE_BACKEND` may still be `memory`. The egress proxy's approval
+signer is always generated at startup. The MVP interceptor and the deprecated
+`server/app.py` have no such check.
 
 None of these conditions are configurable to fail open.

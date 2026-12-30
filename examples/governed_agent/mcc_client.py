@@ -139,6 +139,9 @@ class GovernedMCCClient:
         # existing attended-human test/demo of this client. When set, the
         # shared ``ApprovalService.approve()`` below REQUIRES its own ALLOW.
         authority_policy: Optional[Any] = None,
+        # Approval bounds: None keeps ApprovalService's own defaults.
+        approval_max_ttl_seconds: Optional[int] = None,
+        approval_require_review: bool = False,
     ) -> None:
         self.executor = executor
         self.authority = authority or default_demo_authority()
@@ -157,7 +160,10 @@ class GovernedMCCClient:
         self._velocity_limits = list(velocity_limits or [])
         self.approvals = ApprovalService(
             approval_registry or InMemoryApprovalRegistry(), SigningKey.generate("mcc-demo-approver"),
-            authority_policy=authority_policy)
+            authority_policy=authority_policy, audit=self.audit,
+            require_review=approval_require_review,
+            **({} if approval_max_ttl_seconds is None
+               else {"max_ttl_seconds": approval_max_ttl_seconds}))
 
         # Consensus wiring — fail closed if required but unconfigured (no silent
         # fallback to a non-consensus path).
@@ -513,10 +519,17 @@ class OperatorConsole:
     def __init__(self, client: "GovernedMCCClient") -> None:
         self._approvals = client.approvals
 
-    async def approve(self, approval_id: str) -> bool:
+    async def review(self, approval_id: str) -> Optional[Dict[str, Any]]:
+        """Operator action: the exact stored operation and its review_digest."""
+        return await self._approvals.review(approval_id)
+
+    async def approve(self, approval_id: str, *,
+                      review_digest: Optional[str] = None) -> bool:
         """Operator action: grant a pending approval (mints a single-use,
-        signed approval mandate inside the ApprovalService)."""
-        return await self._approvals.approve(approval_id) is not None
+        signed approval mandate inside the ApprovalService). ``review_digest``
+        is the value ``review()`` returned; a wrong one raises."""
+        return await self._approvals.approve(
+            approval_id, review_digest=review_digest) is not None
 
     async def deny_approval(self, approval_id: str) -> bool:
         return await self._approvals.deny(approval_id)
