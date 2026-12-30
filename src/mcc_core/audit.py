@@ -31,7 +31,9 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
+import weakref
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List
 
@@ -47,6 +49,32 @@ LEGACY_GENESIS_HASH = "genesis"
 # main.py, and src/mcc_core/coordinator.py), not hang the request.
 DEFAULT_LOCK_TIMEOUT_SECONDS = 10.0
 _LOCK_POLL_INTERVAL_SECONDS = 0.02
+
+# Avoid polling flock between threads writing the same journal. Only active
+# writers/waiters keep a mutex alive. Path aliases may miss this optimization:
+# the sidecar flock is still mandatory and authoritative on every append.
+_local_locks: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
+_registry_lock = threading.Lock()
+
+
+def _reset_local_locks() -> None:
+    # A parent thread holding either mutex does not survive in the child.
+    global _registry_lock, _local_locks
+    _registry_lock = threading.Lock()
+    _local_locks = weakref.WeakValueDictionary()
+
+
+os.register_at_fork(after_in_child=_reset_local_locks)
+
+
+def _local_lock(path: str) -> threading.Lock:
+    with _registry_lock:
+        lock = _local_locks.get(path)
+        if lock is None:
+            lock = threading.Lock()
+            _local_locks[path] = lock
+        return lock
+
 
 # Tail-read tuning for _tail_last_nonblank_line(): start small (most audit
 # entries are far smaller than this), double on each backward-seek retry
@@ -273,10 +301,21 @@ class AuditLog:
         body is never entered -- no read of chain state, no write, no
         mutation of ``self.prev_hash``.
         """
+        deadline = time.monotonic() + self.lock_timeout_seconds
+        local = _local_lock(self.lock_path)
+        if not local.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise AuditLockError(f"timed out acquiring local audit lock {self.lock_path!r}")
+        try:
+            with self._file_locked(deadline):
+                yield
+        finally:
+            local.release()
+
+    @contextlib.contextmanager
+    def _file_locked(self, deadline: float) -> Iterator[None]:
         lock_fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         acquired = False
         try:
-            deadline = time.monotonic() + self.lock_timeout_seconds
             while True:
                 try:
                     fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -288,13 +327,14 @@ class AuditLog:
                             f"unexpected OS error acquiring inter-process audit "
                             f"lock {self.lock_path!r}: {exc}"
                         ) from exc
-                    if time.monotonic() >= deadline:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
                         raise AuditLockError(
                             f"timed out after {self.lock_timeout_seconds}s "
                             f"acquiring inter-process audit lock {self.lock_path!r}; "
                             f"refusing to append without owning the lock"
                         )
-                    time.sleep(_LOCK_POLL_INTERVAL_SECONDS)
+                    time.sleep(min(_LOCK_POLL_INTERVAL_SECONDS, remaining))
             yield
         finally:
             if acquired:
