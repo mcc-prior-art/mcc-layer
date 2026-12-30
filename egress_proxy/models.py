@@ -45,6 +45,12 @@ class HTTPExecuteRequest(_Strict):
     constrained: bool = False
 
 
+class ApprovalApproveRequest(_Strict):
+    # The review_digest returned by GET /v1/approvals/{id}/review. Always
+    # checked when present; mandatory when the server requires review.
+    review_digest: Optional[str] = None
+
+
 class Outcome(str, Enum):
     ALLOW = "ALLOW"                       # executed through the governed path
     DENY = "DENY"                         # governance refused; no upstream call

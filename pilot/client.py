@@ -228,9 +228,10 @@ class MCCGatewayClient:
             return None
         return self._json(resp)
 
-    def approve(self, request_id: str) -> Dict[str, Any]:
+    def approve(self, request_id: str, *, review_digest: Optional[str] = None) -> Dict[str, Any]:
         """Operator action: grant a pending approval (mints a single-use mandate)."""
-        return self._json(self._post(f"/approvals/{request_id}/approve", {}, operator=True))
+        body = {} if review_digest is None else {"review_digest": review_digest}
+        return self._json(self._post(f"/approvals/{request_id}/approve", body, operator=True))
 
     def deny_approval(self, request_id: str) -> Dict[str, Any]:
         return self._json(self._post(f"/approvals/{request_id}/deny", {}, operator=True))

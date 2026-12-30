@@ -108,7 +108,8 @@ sent as `POST /admin/wipe`.
 |---|---|---|
 | `POST` | `/approvals` | agent — create a `PENDING` request |
 | `GET` | `/approvals/{id}` | agent — status (non-sensitive) |
-| `POST` | `/approvals/{id}/approve` | operator — mints the signed single-use mandate |
+| `GET` | `/approvals/{id}/review` | operator — the exact stored operation + `review_digest` (raw payload; never served to the agent key) |
+| `POST` | `/approvals/{id}/approve` | operator — mints the signed single-use mandate; body `{"review_digest": "…"}` |
 | `POST` | `/approvals/{id}/deny` | operator — terminal |
 | `POST` | `/approvals/{id}/invalidate` | operator |
 | `POST` | `/approvals/{id}/execute` | agent — consume single-use + execute |
@@ -122,8 +123,11 @@ Operator workflow:
    with **HTTP 422** `INVALID_CONSTRAINTS` and no request is created (R3).
    An `action` outside the action-name contract (see `POST /mandates/execute`)
    is rejected with **HTTP 422** `INVALID_ACTION_NAME`, again with no request
-   created (R4).
-2. An operator reviews and `approve`s (returns a scoped, signed, single-use
+   created (R4). A `ttl_seconds` above the server's ceiling
+   (`MCC_APPROVAL_MAX_TTL_SECONDS`, default 3600) is rejected with **HTTP 422**
+   `INVALID_TTL`. An omitted `policy_hash` is bound to the gateway's current one.
+2. An operator reads `GET /approvals/{id}/review` and `approve`s with its
+   `review_digest` (returns a scoped, signed, single-use
    approval mandate) or `deny`s (terminal). **Approval does not execute.**
 3. The agent calls `/approvals/{id}/execute` with the mandate; the coordinator
    consumes the approval single-use at actuation and executes.

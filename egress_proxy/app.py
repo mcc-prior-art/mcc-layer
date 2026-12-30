@@ -23,7 +23,12 @@ from examples.governed_agent.agent import Agent, ProposedAction
 
 from .canonical_action import CanonicalActionError, action_hash, build_canonical_action
 from .config import EgressSettings
-from .models import HTTPExecuteRequest, HTTPExecuteResponse, Outcome
+from .models import (
+    ApprovalApproveRequest,
+    HTTPExecuteRequest,
+    HTTPExecuteResponse,
+    Outcome,
+)
 from .observability import (
     EXECUTOR_CATEGORY_TO_CODE,
     CorrelationError,
@@ -386,8 +391,22 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
             response.headers["X-MCC-Correlation-Id"] = body.correlation_id
         return body
 
+    @application.get("/v1/approvals/{request_id}/review")
+    async def review_approval(request_id: str,
+                              _=Depends(require_operator)) -> Dict[str, Any]:
+        """The exact canonical request (method, host, path, query, body) an
+        approval would authorize, plus the review_digest approve() accepts.
+        Operator boundary only: it carries the request content."""
+        if service is None:
+            raise HTTPException(status_code=503, detail="runtime not initialized")
+        view = await service.rt.operator.review(request_id)
+        if view is None:
+            raise HTTPException(status_code=404, detail="approval not found")
+        return view
+
     @application.post("/v1/approvals/{request_id}/approve")
     async def approve(request_id: str, response: Response,
+                      req: Optional[ApprovalApproveRequest] = None,
                       _=Depends(require_operator)) -> Dict[str, Any]:
         """Operator grants a pending ESCALATE approval. Delegates to the embedded
         runtime's ApprovalService (mints a single-use mandate); it executes
@@ -395,7 +414,13 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
         if service is None:
             response.status_code = 503
             return {"approved": False, "reason": "runtime not initialized"}
-        ok = await service.rt.operator.approve(request_id)
+        from mcc_core.approvals import ApprovalReviewError
+        try:
+            ok = await service.rt.operator.approve(
+                request_id, review_digest=req.review_digest if req else None)
+        except ApprovalReviewError as exc:
+            response.status_code = 409
+            return {"approved": False, "request_id": request_id, "reason": exc.code}
         if not ok:
             response.status_code = 409
         return {"approved": bool(ok), "request_id": request_id}
