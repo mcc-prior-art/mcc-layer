@@ -681,6 +681,35 @@ jobs:
           path: artifacts/interoperability/
           if-no-files-found: warn
 
+  interop-microsoft-agent-framework:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MCC_USE_OPA: "false"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install isolated Microsoft Agent Framework dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt -r tests/interoperability/requirements-microsoft-agent-framework.txt
+          python -m pip check
+      - name: Require native workflow tests and the Microsoft matrix entry
+        run: |
+          python -m pytest -v tests/interoperability/test_framework_provenance.py::test_microsoft_agent_framework_native_workflow \
+            tests/interoperability/test_framework_provenance.py::test_microsoft_agent_framework_rejects_invalid_output \
+            'tests/interoperability/test_matrix.py::test_adapter_passes_all_common_scenarios[microsoft-agent-framework]'
+      - name: Verify shared gateway, evidence and architecture guards
+        run: python -m pytest -v tests/interoperability/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interoperability-evidence-microsoft-agent-framework
+          path: artifacts/interoperability/
+          if-no-files-found: error
+
   interop-crewai:
     # 48d — real CrewAI adapter (4/5) through the SAME shared Gateway. Installs the
     # official crewai distribution as an isolated optional dependency (heavy — it
@@ -1529,7 +1558,7 @@ jobs:
           # across instances (the @skipif real-Redis tests run here). pytest is a
           # dev dependency.
           pip install -r requirements-dev.txt
-          pytest tests/examples/ -q
+          pytest tests/examples/ -v
 
       - name: Attestation-aware chain replay protection survives a restart against a real Redis
         env:

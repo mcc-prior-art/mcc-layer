@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from mcc_core import (
     ActionPolicy,
@@ -35,6 +35,12 @@ from mcc_core import (
     idempotency_registry_from_env,
     nonce_registry_from_env,
     velocity_registry_from_env,
+)
+
+from mcc_core.deployment_mode import (
+    is_enforcement_mode,
+    refuse_development_settings,
+    service_key_problems,
 )
 
 from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole
@@ -124,6 +130,20 @@ def _build_credential_provider(settings: EgressSettings):
     return build_provider_from_config(provider, config)
 
 
+def enforcement_problems(settings: EgressSettings) -> List[str]:
+    """Development-grade settings an enforcement egress proxy must not run with."""
+    problems = service_key_problems(
+        api_key_name="MCC_EGRESS_API_KEY", api_key=settings.api_key,
+        operator_key_name="MCC_EGRESS_OPERATOR_API_KEY", operator_key=settings.operator_api_key)
+    if not settings.signing_key_path.strip():
+        problems.append("MCC_EGRESS_SIGNING_KEY_PATH is not set (ephemeral signing key)")
+    if settings.allow_http or not settings.require_https:
+        problems.append("plain HTTP is allowed (MCC_EGRESS_ALLOW_HTTP / MCC_EGRESS_REQUIRE_HTTPS)")
+    if settings.allow_loopback:
+        problems.append("MCC_EGRESS_ALLOW_LOOPBACK is on (test-only)")
+    return problems
+
+
 class EgressRuntime:
     """The embedded runtime + the egress-specific executor and policy."""
 
@@ -133,6 +153,8 @@ class EgressRuntime:
 
         self.settings = settings
         env = os.environ if env is None else env
+        if is_enforcement_mode(env):
+            refuse_development_settings(enforcement_problems(settings))
         self.executor = build_executor(settings, resolver=resolver)
 
         signing_key = (SigningKey.from_pem_file(settings.signing_key_path, settings.signing_key_id)
@@ -151,7 +173,11 @@ class EgressRuntime:
         # auto-approval (PROPOSAL != PERMISSION): None unless
         # MCC_EGRESS_AUTHORITY_POLICY_CONFIG is set. Fails closed at startup
         # (raises) if set but the file is missing/malformed.
-        from mcc_core import authority_policy_from_env
+        from mcc_core import (
+            approval_max_ttl_from_env,
+            approval_require_review_from_env,
+            authority_policy_from_env,
+        )
 
         authority_policy = authority_policy_from_env(
             env, var_name="MCC_EGRESS_AUTHORITY_POLICY_CONFIG")
@@ -174,6 +200,9 @@ class EgressRuntime:
             consensus_threshold=settings.consensus_threshold,
             trusted_evaluators=trusted_evaluators,
             authority_policy=authority_policy,
+            approval_max_ttl_seconds=approval_max_ttl_from_env(env),
+            approval_require_review=approval_require_review_from_env(
+                env, has_authority_policy=authority_policy is not None),
         )
         # The operator-approve/deny capability is a SEPARATE object from
         # ``self.client`` (the proposer-facing surface: evaluate/request_approval/

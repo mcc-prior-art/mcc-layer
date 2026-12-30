@@ -648,6 +648,11 @@ class GovernanceService:
                                               mode=self.agent_identity_mode)
         if identity_error is not None:
             raise AgentIdentityError(identity_error)
+        # An omitted policy binding means "the policy in force here", never
+        # "any policy": the requester must not be able to opt its approval out
+        # of the policy-version check by leaving the field empty.
+        if policy_hash is None:
+            policy_hash = self.policy_hash
         request_id = await self.approvals.request(
             actor=actor, action=action, resource=resource, transaction_id=transaction_id,
             policy_hash=policy_hash, payload_hash=payload_hash, constraints=constraints,
@@ -668,10 +673,17 @@ class GovernanceService:
             "expires_at": rec.expires_at,
         }
 
-    async def approve(self, request_id: str) -> Optional[Dict[str, Any]]:
+    async def review_approval(self, request_id: str) -> Optional[Dict[str, Any]]:
+        """The full stored operation plus its review digest. Contains the raw
+        payload: operator boundary only, never the agent-facing status view."""
+        return await self.approvals.review(request_id)
+
+    async def approve(self, request_id: str, *,
+                      review_digest: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Human approval mints a scoped, signed, single-use approval mandate.
-        It does not execute anything."""
-        return await self.approvals.approve(request_id)
+        It does not execute anything. Raises ``ApprovalReviewError`` when the
+        review digest is wrong, or missing while required."""
+        return await self.approvals.approve(request_id, review_digest=review_digest)
 
     async def deny(self, request_id: str) -> bool:
         return await self.approvals.deny(request_id)

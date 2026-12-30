@@ -8,6 +8,7 @@ place future framework adapters (48b–e) are added.
 from __future__ import annotations
 
 import sys
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,16 @@ try:  # 48e — real VoltAgent (Node/TS; requires node + integrations/voltagent 
     ADAPTERS.append(VoltAgentAdapter())
 except ImportError:
     pass
+
+
+# Only an absent optional distribution is optional. Broken imports must surface.
+try:
+    version("agent-framework-core")
+except PackageNotFoundError:
+    pass
+else:
+    from tests.interoperability.adapters.microsoft_agent_framework import MicrosoftAgentFrameworkAdapter
+    ADAPTERS.append(MicrosoftAgentFrameworkAdapter())
 
 
 # Package scope (not session): the shared Gateway subprocess + the in-process mock
