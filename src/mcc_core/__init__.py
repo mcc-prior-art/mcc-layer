@@ -25,6 +25,9 @@ from typing import TYPE_CHECKING, Any
 _EXPORTS: dict[str, str] = {
     # approvals
     "ApprovalConfigError": "approvals", "ApprovalRecord": "approvals",
+    "ApprovalReviewError": "approvals", "ApprovalTTLError": "approvals",
+    "approval_max_ttl_from_env": "approvals",
+    "approval_require_review_from_env": "approvals",
     "ApprovalService": "approvals", "ApprovalState": "approvals",
     "ConsumeResult": "approvals", "InMemoryApprovalRegistry": "approvals",
     "RedisApprovalRegistry": "approvals", "approval_registry_from_env": "approvals",
@@ -128,6 +131,10 @@ def __dir__() -> list[str]:
 
 if TYPE_CHECKING:  # help static type-checkers see the re-exported names
     from .approvals import (  # noqa: F401
+        ApprovalReviewError,
+        ApprovalTTLError,
+        approval_max_ttl_from_env,
+        approval_require_review_from_env,
         ApprovalConfigError,
         ApprovalRecord,
         ApprovalService,
