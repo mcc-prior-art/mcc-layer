@@ -79,6 +79,7 @@ _EXPORTS: dict[str, str] = {
     "nonce_registry_from_env": "nonce",
     # deployment_mode
     "DeploymentModeConfigError": "deployment_mode",
+    "EnforcementConfigError": "deployment_mode",
     "deployment_mode_from_env": "deployment_mode",
     "is_enforcement_mode": "deployment_mode",
     # consensus
@@ -215,6 +216,7 @@ if TYPE_CHECKING:  # help static type-checkers see the re-exported names
     )
     from .deployment_mode import (  # noqa: F401
         DeploymentModeConfigError,
+        EnforcementConfigError,
         deployment_mode_from_env,
         is_enforcement_mode,
     )
