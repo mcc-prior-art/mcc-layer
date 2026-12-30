@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 
 from mcc_core import RUNTIME_VERSION
+from mcc_core.deployment_mode import is_enforcement_mode
 
 from examples.governed_agent.agent import Agent, ProposedAction
 
@@ -354,7 +355,8 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
         service = EgressService(runtime, metrics=metrics)
     except Exception as exc:  # noqa: BLE001
         startup_error = f"{type(exc).__name__}: {exc}"
-        if cfg.mcc_env == "pilot":
+        # An unrecognized MCC_DEPLOYMENT_MODE raises from this check itself.
+        if cfg.mcc_env == "pilot" or is_enforcement_mode(env):
             raise
 
     application = FastAPI(title="MCC-Core Enforced Egress Proxy", version=RUNTIME_VERSION)

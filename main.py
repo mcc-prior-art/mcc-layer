@@ -70,6 +70,11 @@ from mcc_core import (
     redis_client_from_env,
 )
 from mcc_core import redis_keys
+from mcc_core.deployment_mode import (
+    is_enforcement_mode,
+    refuse_development_settings,
+    service_key_problems,
+)
 
 
 # ---------- Settings ----------
@@ -121,6 +126,24 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def enforcement_problems(cfg: Settings) -> List[str]:
+    """Development-grade settings an enforcement runtime must not run with."""
+    problems = service_key_problems(api_key_name="MCC_API_KEY", api_key=cfg.api_key)
+    if not cfg.signing_key_path.strip():
+        problems.append("MCC_SIGNING_KEY_PATH is not set (ephemeral signing key)")
+    if not cfg.use_opa:
+        problems.append("MCC_USE_OPA=false selects the non-production local fallback policy")
+    if cfg.consensus_trust_config.strip() and cfg.governance_backend.strip().lower() != "redis":
+        problems.append("MCC_GOVERNANCE_BACKEND is not 'redis' (process-local replay state)")
+    return problems
+
+
+# Evaluated once at startup, before any key is generated. An unrecognized
+# MCC_DEPLOYMENT_MODE raises here too.
+if is_enforcement_mode():
+    refuse_development_settings(enforcement_problems(settings))
 
 
 # Canonical runtime release version comes from mcc_core.version (single source

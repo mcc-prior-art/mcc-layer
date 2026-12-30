@@ -419,6 +419,7 @@ def build_governance_service(
         revocation_registry_from_env,
         velocity_registry_from_env,
     )
+    from mcc_core.deployment_mode import EnforcementConfigError, is_enforcement_mode
     from mcc_core.trusted_time import trusted_time_source_from_env
 
     from .pilot_policy import PILOT_VELOCITY
@@ -438,6 +439,9 @@ def build_governance_service(
     approver_kid = env.get("MCC_APPROVER_KEY_ID", "mcc-approver-1")
     if approver_path:
         approver_key = SigningKey.from_pem_file(approver_path, approver_kid)
+    elif is_enforcement_mode(env):
+        raise EnforcementConfigError(
+            ["MCC_APPROVER_SIGNING_KEY_PATH is not set (ephemeral approval signer)"])
     else:
         approver_key = SigningKey.generate(approver_kid)
     # The gateway is itself the approval issuer: trust its approver public key
