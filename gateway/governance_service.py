@@ -43,10 +43,17 @@ from mcc_core import (
 )
 from mcc_core.action_name import action_name_error, validate_action_name
 from mcc_core.challenge import challenge_identity_error
-from mcc_core.mandate import MANDATE_TENANT_MODES, MANDATE_TENANT_STRICT, mandate_tenant_error
+from mcc_core.deployment_mode import refuse_legacy_isolation
+from mcc_core.mandate import (
+    MANDATE_TENANT_LEGACY,
+    MANDATE_TENANT_MODES,
+    MANDATE_TENANT_STRICT,
+    mandate_tenant_error,
+)
 from mcc_core.trusted_time import LocalTimeSource, TimeTrustError, TrustedTimeSource
 
 from .agent_identity import (
+    AGENT_IDENTITY_LEGACY,
     AGENT_IDENTITY_MODES,
     AGENT_IDENTITY_STRICT,
     AgentIdentityError,
@@ -151,6 +158,9 @@ class GovernanceService:
             raise ValueError(
                 f"mandate_tenant_mode must be one of {MANDATE_TENANT_MODES}, "
                 f"got {mandate_tenant_mode!r}")
+        # Also covers a mode passed directly by an in-process caller.
+        if mandate_tenant_mode == MANDATE_TENANT_LEGACY:
+            refuse_legacy_isolation("MCC_MANDATE_TENANT_MODE", mandate_tenant_mode)
         self.mandate_tenant_mode = mandate_tenant_mode
         # V05 (part 2): per-agent identity. Strict by default: every
         # mandate-consuming execution and approval creation needs the
@@ -169,6 +179,8 @@ class GovernanceService:
             raise ValueError(
                 f"agent_identity_mode must be one of {AGENT_IDENTITY_MODES}, "
                 f"got {agent_identity_mode!r}")
+        if agent_identity_mode == AGENT_IDENTITY_LEGACY:
+            refuse_legacy_isolation("MCC_AGENT_IDENTITY_MODE", agent_identity_mode)
         self.agent_identity_mode = agent_identity_mode
         # The HTTP mounts read the credential registry from here when none is
         # passed explicitly (build_governance_service sets it).

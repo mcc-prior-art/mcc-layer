@@ -106,6 +106,11 @@ def agent_identity_mode_from_env(env: Mapping[str, str]) -> str:
     if mode not in AGENT_IDENTITY_MODES:
         raise ValueError(
             f"MCC_AGENT_IDENTITY_MODE={raw!r} is invalid; expected one of {AGENT_IDENTITY_MODES}")
+    if mode == AGENT_IDENTITY_LEGACY:
+        # Imported here: strict-only images ship this module without
+        # deployment_mode. A missing module is an error, never a pass.
+        from .deployment_mode import refuse_legacy_isolation
+        refuse_legacy_isolation("MCC_AGENT_IDENTITY_MODE", mode, env)
     return mode
 
 

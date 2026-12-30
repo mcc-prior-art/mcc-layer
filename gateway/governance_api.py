@@ -753,13 +753,20 @@ def _mandate_tenant_mode_from_env(env) -> str:
 
     Any other value refuses startup (fail-closed); it is never silently
     defaulted."""
-    from mcc_core.mandate import MANDATE_TENANT_MODES, MANDATE_TENANT_STRICT
+    from mcc_core.deployment_mode import refuse_legacy_isolation
+    from mcc_core.mandate import (
+        MANDATE_TENANT_LEGACY,
+        MANDATE_TENANT_MODES,
+        MANDATE_TENANT_STRICT,
+    )
 
     raw = env.get("MCC_MANDATE_TENANT_MODE", "").strip()
     mode = raw or MANDATE_TENANT_STRICT
     if mode not in MANDATE_TENANT_MODES:
         raise ValueError(
             f"MCC_MANDATE_TENANT_MODE={raw!r} is invalid; expected one of {MANDATE_TENANT_MODES}")
+    if mode == MANDATE_TENANT_LEGACY:
+        refuse_legacy_isolation("MCC_MANDATE_TENANT_MODE", mode, env)
     return mode
 
 
