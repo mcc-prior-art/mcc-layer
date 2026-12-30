@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 def _csv(value: str) -> List[str]:
@@ -71,8 +71,7 @@ class EgressSettings(BaseSettings):
     total_timeout_seconds: float = 8.0
     max_response_bytes: int = 1048576
 
-    class Config:
-        env_prefix = "MCC_EGRESS_"
+    model_config = SettingsConfigDict(env_prefix="MCC_EGRESS_")
 
     def allowed_hosts_list(self) -> List[str]:
         return _csv(self.allowed_hosts)

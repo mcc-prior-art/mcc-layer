@@ -120,7 +120,14 @@ def test_case_k_unattended_operator_cannot_be_tricked(tmp_path, monkeypatch):
         # REAL harness's TestClient (API-compatible with httpx.Client for
         # the single .post() call this function makes).
         operator.GATEWAY = ""  # unused by _approve_once's call below
-        approved = operator._approve_once(hz.client, rid)
+        class InProcessOperatorClient:
+            def post(self, url, *, headers, timeout):
+                # The real operator must retain its network timeout. The
+                # in-process ASGI transport does not implement that timeout.
+                assert timeout == 10.0
+                return hz.client.post(url, headers=headers)
+
+        approved = operator._approve_once(InProcessOperatorClient(), rid)
         assert approved is False
         assert hz.seen == [] and hz.executor.count() == 0
     finally:

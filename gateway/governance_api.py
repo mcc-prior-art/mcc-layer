@@ -124,6 +124,32 @@ class ApprovalStatusResponse(_Strict):
     expires_at: int
 
 
+class ApprovalReviewResponse(_Strict):
+    """Operator-only: everything the approval would authorize."""
+    schema_: str = Field(alias="schema")
+    request_id: str
+    state: str
+    tenant_id: Optional[str] = None
+    actor: str
+    action: str
+    action_hash: str
+    resource: Optional[str] = None
+    transaction_id: Optional[str] = None
+    policy_hash: Optional[str] = None
+    payload: Dict[str, Any]
+    payload_hash: Optional[str] = None
+    constraints: Dict[str, Any]
+    created_at: int
+    expires_at: int
+    review_digest: str
+
+
+class ApprovalApproveRequest(_Strict):
+    # The review_digest returned by GET /approvals/{id}/review. Always checked
+    # when present; mandatory when the server requires review.
+    review_digest: Optional[str] = None
+
+
 class ApprovalDecisionResponse(_Strict):
     request_id: str
     state: str
@@ -378,6 +404,7 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
         if bad_action:
             # R4: a controlled rejection before any record exists.
             raise HTTPException(status_code=422, detail="INVALID_ACTION_NAME: " + bad_action)
+        from mcc_core.approvals import ApprovalTTLError
         try:
             out = await service.create_approval(
                 actor=req.actor, action=req.action, resource=req.resource,
@@ -396,6 +423,8 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
             )
         except AgentIdentityError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
+        except ApprovalTTLError as exc:
+            raise HTTPException(status_code=422, detail=f"INVALID_TTL: {exc}")
         return ApprovalCreateResponse(**out)
 
     @app.get("/approvals/{request_id}", response_model=ApprovalStatusResponse)
@@ -405,9 +434,24 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
             raise HTTPException(status_code=404, detail="approval not found")
         return ApprovalStatusResponse(**rec)
 
+    @app.get("/approvals/{request_id}/review", response_model=ApprovalReviewResponse)
+    async def review_approval(request_id: str, _=Depends(require_operator)):
+        # Operator boundary: the view carries the raw payload, which the
+        # agent-facing status above deliberately omits.
+        view = await service.review_approval(request_id)
+        if view is None:
+            raise HTTPException(status_code=404, detail="approval not found")
+        return ApprovalReviewResponse(**view)
+
     @app.post("/approvals/{request_id}/approve", response_model=ApprovalDecisionResponse)
-    async def approve(request_id: str, _=Depends(require_operator)):
-        mandate = await service.approve(request_id)
+    async def approve(request_id: str, req: Optional[ApprovalApproveRequest] = None,
+                      _=Depends(require_operator)):
+        from mcc_core.approvals import ApprovalReviewError
+        try:
+            mandate = await service.approve(
+                request_id, review_digest=req.review_digest if req else None)
+        except ApprovalReviewError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
         if mandate is None:
             rec = await service.get_approval(request_id)
             state = rec["state"] if rec else "NOT_FOUND"
@@ -538,13 +582,16 @@ def build_governance_service(
         ProfileRegistry,
         SigningKey,
         VelocityLimit,
+        approval_max_ttl_from_env,
         approval_registry_from_env,
+        approval_require_review_from_env,
         challenge_registry_from_env,
         idempotency_registry_from_env,
         nonce_registry_from_env,
         revocation_registry_from_env,
         velocity_registry_from_env,
     )
+    from mcc_core.deployment_mode import EnforcementConfigError, is_enforcement_mode
     from mcc_core.trusted_time import trusted_time_source_from_env
 
     from .pilot_policy import PILOT_VELOCITY
@@ -564,6 +611,9 @@ def build_governance_service(
     approver_kid = env.get("MCC_APPROVER_KEY_ID", "mcc-approver-1")
     if approver_path:
         approver_key = SigningKey.from_pem_file(approver_path, approver_kid)
+    elif is_enforcement_mode(env):
+        raise EnforcementConfigError(
+            ["MCC_APPROVER_SIGNING_KEY_PATH is not set (ephemeral approval signer)"])
     else:
         approver_key = SigningKey.generate(approver_kid)
     # The gateway is itself the approval issuer: trust its approver public key
@@ -595,7 +645,11 @@ def build_governance_service(
 
     authority_policy = authority_policy_from_env(env)
     approvals = ApprovalService(approval_registry_from_env(env), approver_key,
-                                authority_policy=authority_policy, time_source=time_source)
+                                authority_policy=authority_policy, time_source=time_source,
+                                max_ttl_seconds=approval_max_ttl_from_env(env),
+                                require_review=approval_require_review_from_env(
+                                    env, has_authority_policy=authority_policy is not None),
+                                audit=audit)
 
     limits = {pat: [VelocityLimit.from_config(i) for i in items]
               for pat, items in PILOT_VELOCITY.items()}

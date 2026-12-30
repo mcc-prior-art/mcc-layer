@@ -46,7 +46,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -61,6 +61,12 @@ from mcc_core import (  # noqa: E402
     canonical_bytes,
     hash_payload,
     sha256_hex,
+)
+
+from mcc_core.deployment_mode import (  # noqa: E402
+    is_enforcement_mode,
+    refuse_development_settings,
+    service_key_problems,
 )
 
 from .pilot_policy import PILOT_POLICY  # noqa: E402
@@ -106,11 +112,29 @@ class GatewaySettings(BaseSettings):
     # instance) is out of this phase's scope -- see the PR #105 report.
     tenant_id: str = "pilot"
 
-    class Config:
-        env_prefix = "MCC_GATEWAY_"
+    model_config = SettingsConfigDict(env_prefix="MCC_GATEWAY_")
 
 
 settings = GatewaySettings()
+
+
+def enforcement_problems(cfg: GatewaySettings) -> List[str]:
+    """Development-grade settings an enforcement gateway must not run with."""
+    problems = service_key_problems(
+        api_key_name="MCC_GATEWAY_API_KEY", api_key=cfg.api_key,
+        operator_key_name="MCC_GATEWAY_OPERATOR_API_KEY", operator_key=cfg.operator_api_key)
+    if not cfg.signing_key_path.strip():
+        problems.append("MCC_GATEWAY_SIGNING_KEY_PATH is not set (ephemeral signing key)")
+    if cfg.mode.strip().lower() != "inline":
+        problems.append("MCC_GATEWAY_MODE is not 'inline' (verdicts would not be enforced)")
+    return problems
+
+
+# Evaluated once at startup, before any key is generated or route is mounted.
+# An unrecognized MCC_DEPLOYMENT_MODE raises here too.
+ENFORCEMENT = is_enforcement_mode()
+if ENFORCEMENT:
+    refuse_development_settings(enforcement_problems(settings))
 
 
 # ---------- Models ----------
@@ -245,7 +269,9 @@ class Gateway:
 
     def evaluate(self, req: EvaluateRequest) -> EvaluateResponse:
         trace_id = self._trace(req.identity)
-        mode = (req.mode or settings.mode).lower()
+        # An enforcement deployment has no shadow mode: a request field must
+        # not be able to turn enforcement off.
+        mode = "inline" if ENFORCEMENT else (req.mode or settings.mode).lower()
         enforce = mode == "inline"
 
         # 1. The verdict follows from authority, not from a bare condition.

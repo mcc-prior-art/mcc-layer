@@ -3,6 +3,21 @@
 **MCC-Core = Meta-Cognitive Control Core. Proposal ≠ Permission. Intelligence proposes; MCC-Core verifies signed authority; a server-controlled actuator executes.**
 
 **MCC-Core is not a model. It is an external authority and execution-control layer outside the model: intelligence proposes an action; MCC-Core verifies whether that action has valid authority; the execution boundary enforces the result. Proposal ≠ Permission.**
+## WHO AUTHORIZES THE AUTHORIZER?
+
+> Capability does not confer authority.  
+> Autonomy does not imply authorization.  
+> Human approval alone does not establish authority.  
+> Authority must have a verifiable origin, explicit limits and an enforceable boundary.
+
+### Independent Execution Authority & Authority Legitimacy
+
+Every consequential action must be independently verified against valid authority before execution, regardless of whether it was requested or approved by a human, an AI agent, or another system.
+
+The authority to authorize must itself be subject to independent verification, traceable to a legitimate root of trust and constrained by explicitly delegated limits.
+
+[Read the full Authority Doctrine](AUTHORITY_DOCTRINE.md)
+
 
 **Public technical record established:** May 2026  
 **Author:** Alexandr Ponomariov / AXLOGIQ Inc.  
@@ -2123,6 +2138,16 @@ Doctrine record updated: **June 2026**
 Runtime verification record added: **June 2026**  
 Classification: **Public Reference Architecture**  
 Status: **Prototype / Technical Review**
+
+---
+
+## Philosophy
+
+> “The true value of AI security may lie in what never happens.”
+>
+> — **Alexandr Ponomariov**<br>
+> Founder & Architect, AXLOGIQ<br>
+> December 23, 2026
 
 ---
 

@@ -186,3 +186,25 @@ cat artifacts/interoperability/multi_adapter_matrix.json # generated evidence
   All adapters are subordinate to MCC-Core governance: they only normalize and submit
   proposals, they introduce no second authorization path, execution is impossible
   without a valid MCC decision, and all enforcement remains fail-closed.
+
+## Microsoft Agent Framework (optional Python workflow)
+
+The `microsoft-agent-framework` adapter runs a native, deterministic
+`WorkflowBuilder` workflow with a notification planner. Only a single matching
+intent becomes a canonical proposal. The shared out-of-process Gateway handles
+the same seven scenarios used by Generic HTTP. No model, tenant, Azure credential
+or external notification is required. AutoGen remains a separate integration.
+
+Reproduce from the repository root in a clean Python 3.12 environment:
+
+```sh
+python -m pip install -r requirements-dev.txt -r tests/interoperability/requirements-microsoft-agent-framework.txt
+python -m pip check
+python -m pytest -v 'tests/interoperability/test_matrix.py::test_adapter_passes_all_common_scenarios[microsoft-agent-framework]'
+python -m pytest -v tests/interoperability/
+```
+
+Inspect the adapter entry in `artifacts/interoperability/multi_adapter_matrix.json`.
+The dedicated job requires the native workflow and matrix tests by name.
+This proof covers Python workflow ingress only. It does not certify the adapter,
+extend the five-ecosystem certification aggregate, or test Microsoft Agent 365.
