@@ -225,6 +225,22 @@ Backends are env-selected and fail-closed with no silent fallback:
 `MCC_REVOCATION_BACKEND`, `MCC_APPROVAL_BACKEND` (`memory` | `redis`, each needs
 `MCC_REDIS_URL` for `redis`). See `RUNTIME_DEPLOYMENT.md`.
 
+## Audit records of refused executions
+
+A refusal on `/mandates/execute`, `/approvals/{id}/execute` or
+`/consensus/execute` made before the EnforcementCoordinator (scope, expiry,
+tenant, constraint, payload profile, missing votes, attestation, audit
+integrity) is appended to the audit chain as `execution_refused`. The record
+holds the actor, resource and operation ids, the mandate id, a reason **code**,
+a hash of the submitted `context` and the policy hash. The full reason is only
+in the response: it can quote request values, and the chain cannot be erased.
+The response's `audit_ref` is the hash of the record. Refusals by the
+coordinator have their own records.
+
+Not recorded: a wrong or missing credential, and a caller that is not the agent
+it names. If the record cannot be written, the request stays refused and
+`audit_ref` is empty.
+
 ## Threat model additions
 
 | Attack | Defense |

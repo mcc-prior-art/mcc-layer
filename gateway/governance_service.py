@@ -19,8 +19,11 @@ upstream is via ``coordinator.enforce(executor=...)``.
 
 from __future__ import annotations
 
+import functools
+import logging
+import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 from mcc_core import (
@@ -88,6 +91,8 @@ def _missing_tenant_id(tenant_id: Optional[str]) -> bool:
 
 from .trust import TrustSet
 
+_log = logging.getLogger("mcc.gateway")
+
 # An upstream executor performs the real side effect for governed execution.
 # It is the *only* thing the coordinator's executor calls.
 Upstream = Callable[[str, Dict[str, Any]], Awaitable[Any]]
@@ -109,6 +114,67 @@ class ExecOutcome:
     decision: Optional[str] = None
     audit_ref: Optional[str] = None
     execution: Any = None
+    # True when the EnforcementCoordinator produced this outcome: it writes its
+    # own audit records.
+    from_coordinator: bool = field(default=False, repr=False, compare=False)
+
+
+_REASON_CODE = re.compile(r"[A-Z][A-Z0-9_]{2,63}(?=:|$)")
+
+
+def _short(value: Any, limit: int = 256) -> Optional[str]:
+    return value[:limit] if isinstance(value, str) else None
+
+
+def _audit_refusals(source: str):
+    """Record every refusal an ``execute_with_*`` method makes BEFORE the
+    coordinator. Without this an agent could probe scopes, limits and other
+    agents' mandates and leave nothing in the audit chain.
+
+    The record holds ids, a reason CODE and the context hash. The full reason
+    is left out: it can quote request values and the chain is append-only.
+
+    Not recorded: a caller that is not the agent it names (``AGENT_IDENTITY_*``,
+    ``AGENT_PRINCIPAL_MISMATCH``, ``AGENT_TENANT_MISMATCH``). Those are refused
+    before any governance state is touched (docs/AGENT_IDENTITY.md).
+
+    A failed write never turns a refusal into anything else."""
+    def decorate(method):
+        @functools.wraps(method)
+        async def wrapper(self, **kw):
+            out = await method(self, **kw)
+            if out.status != "BLOCKED" or out.from_coordinator:
+                return out
+            if out.reason.startswith(("AGENT_IDENTITY_", "AGENT_PRINCIPAL_MISMATCH",
+                                      "AGENT_TENANT_MISMATCH")):
+                return out
+            try:
+                code = _REASON_CODE.match(out.reason)
+                evidence = kw.get(source)
+                action = kw.get("action")
+                try:
+                    context_hash = hash_payload(kw.get("context") or {})
+                except Exception:  # noqa: BLE001 - an unhashable context is still recorded
+                    context_hash = None
+                entry = self.coordinator.audit.append({
+                    "kind": "execution_refused", "authority": source,
+                    "decision": out.decision or "DENY",
+                    "reason_code": code.group(0) if code else "POLICY_REFUSED",
+                    # An invalid name is arbitrary caller text: not written.
+                    "action": action if action_name_error(action) is None else None,
+                    "actor_id": _short(kw.get("actor")), "resource_id": _short(kw.get("resource")),
+                    "transaction_id": _short(kw.get("transaction_id")),
+                    "idempotency_key": _short(kw.get("idempotency_key")),
+                    "tenant_id": _short(kw.get("tenant_id")),
+                    "authority_id": (_short(evidence.get(f"{source}_id"))
+                                     if isinstance(evidence, dict) else None),
+                    "context_hash": context_hash, "policy_hash": self.policy_hash})
+                return replace(out, audit_ref=entry["hash"])
+            except Exception:  # noqa: BLE001
+                _log.error("audit write failed for a refused execution")
+                return out
+        return wrapper
+    return decorate
 
 
 def _invalid_action(action: Any) -> Optional[ExecOutcome]:
@@ -356,6 +422,7 @@ class GovernanceService:
     async def revoke_mandate(self, mandate_id: str) -> bool:
         return await self.revocation_registry.revoke(mandate_id)
 
+    @_audit_refusals("mandate")
     async def execute_with_mandate(
         self, *, mandate: Any, actor: str, action: str, resource: Optional[str],
         context: Dict[str, Any], transaction_id: Optional[str] = None,
@@ -407,7 +474,7 @@ class GovernanceService:
         # approval-minted mandates on every route that consumes a mandate
         # (/mandates/execute and, via execute_with_approval,
         # /approvals/{id}/execute). Refused before any token, reservation,
-        # audit record or actuator call.
+        # pre_actuation record or actuator call.
         tenant_error = mandate_tenant_error(mandate, tenant_id=tenant_id,
                                             mode=self.mandate_tenant_mode)
         if tenant_error is not None:
@@ -540,6 +607,7 @@ class GovernanceService:
 
     # ---- Verifiable Delegation & Intent Binding ----
 
+    @_audit_refusals("delegation")
     async def execute_with_delegation(
         self, *, delegation: Any, actor: str, action: str, resource: Optional[str],
         purpose: str, context: Dict[str, Any], transaction_id: Optional[str] = None,
@@ -850,6 +918,7 @@ class GovernanceService:
                 "agreement": result.agreement, "threshold": result.threshold,
                 "evaluators": result.allow_evaluators, "rejected_votes": result.rejected_votes}
 
+    @_audit_refusals("consensus")
     async def execute_with_consensus(
         self, *, votes, actor: str, action: str, resource: Optional[str],
         context: Dict[str, Any], transaction_id: Optional[str] = None,
@@ -1008,4 +1077,5 @@ class GovernanceService:
             status=result.status.value, reason=result.reason,
             decision=result.decision.value if result.decision else None,
             audit_ref=result.audit_ref, execution=result.execution,
+            from_coordinator=True,
         )
