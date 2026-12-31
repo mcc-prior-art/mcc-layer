@@ -149,6 +149,11 @@ the hash and is denied. A CONSTRAIN clamp rewrites a `body.<key>` value, yieldin
 a new hash that re-canonicalizes identically to the resubmitted clamped request
 (there is no stale body hash to diverge).
 
+The query is stored as decoded pairs. The executor percent-encodes them again
+when it rebuilds the URL, so an encoded `&`, `=` or `#` inside a value cannot
+become a separate parameter. The rebuilt URL must canonicalize back to the
+authorized action; otherwise the request is refused before any connection.
+
 -----
 
 ## SSRF model
