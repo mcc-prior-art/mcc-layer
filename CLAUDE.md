@@ -468,6 +468,7 @@ mcc-layer/
 │   ├── governance-capability-profile-v1.schema.json ← PR #47 published JSON Schema (draft-07) for the Governance Capability Profile; capability enums drift-guarded against the Python registry (test); the pure-Python validator is authoritative for cross-field invariants
 │   └── adapter-certification-v1.schema.json ← PR #51 published JSON Schema (draft-07) for the deterministic certification.json (schema_version 1, certification_ingress adapter-sdk); the sdk_certification writer is authoritative
 ├── proof/
+├── redteam/                 ← attack corpus, run in the required CI job `tests`: attacks/ (175 cases in 18 vectors, each asserts the secure property through the real stack in strict modes; test_controls.py proves honest calls execute), make_results.py --check (exactly 175 cases, none through), README.md (how to run, before/after, every changed expectation), 00_architecture.md + 01_results.md (original assessment of e600349, unchanged)
 └── tests/
     ├── conftest.py
     ├── test_mcc_core.py       ← 42 tests: four verdict paths, replay, expiry,

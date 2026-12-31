@@ -8,6 +8,7 @@ __pycache__/
 *.jsonl.lock
 # What the log last ended with; see AuditLog.verify_chain.
 *.jsonl.head
+redteam/attacks/.results.json
 
 # Test / tooling caches
 .pytest_cache/
