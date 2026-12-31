@@ -175,6 +175,30 @@ and for every identity. A request outside a list is `DENY`, never `ESCALATE`.
   Do not list a parameter or field that the upstream treats as a second amount,
   a recipient or a command.
 
+### Refusal limit
+
+One principal may collect `MCC_EGRESS_MAX_REFUSALS` (30) refusals in any
+`MCC_EGRESS_REFUSAL_WINDOW_SECONDS` (60). After that every request from it gets
+HTTP 429 `REFUSAL_LIMIT_EXCEEDED` with `Retry-After`, **valid requests
+included**, until old refusals leave the window. Nothing is evaluated, no
+approval or challenge is consumed.
+
+- Counted: outcomes `DENY` and `INVALID_REQUEST`. Not counted: executed
+  requests, `ESCALATE`, consensus rounds, upstream and dependency failures, and
+  requests stopped before the service (authentication, malformed schema or
+  correlation id).
+- `ESCALATE` is not limited: an agent without a mandate can still open many
+  approval requests.
+- Requests in flight hold a slot, so the limit also bounds how many requests
+  one principal can have in flight. Set it above the real concurrency.
+- The audit chain gets one `egress_request_refused` record per window for the
+  limit, not one per blocked request. `mcc_refusal_limited_total` counts all.
+- The count lives in the velocity registry: with `MCC_VELOCITY_BACKEND=memory`
+  it is per process and is lost on restart. If Redis is unavailable the proxy
+  answers 503 and executes nothing.
+- With `MCC_AGENT_IDENTITY_MODE=legacy-shared-key` the principal is not proven,
+  so one key holder can use up another's limit.
+
 -----
 
 ## SSRF model

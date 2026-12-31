@@ -123,6 +123,18 @@ groups:
             client, a policy change, or an attack. DENY is the system working.
             Runbook: ELEVATED_DENY_RATE.
 
+      - alert: MCCRefusalLimitReached
+        expr: increase(mcc_refusal_limited_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An agent reached the refusal limit"
+          description: >
+            One principal collected too many refused requests and is now blocked
+            until they leave the window. Find it in the audit chain
+            (error_code REFUSAL_LIMIT_EXCEEDED). Runbook: ELEVATED_DENY_RATE.
+
       - alert: MCCFailClosedDependency
         expr: increase(mcc_failclosed_dependency_total[5m]) > 0
         for: 0m

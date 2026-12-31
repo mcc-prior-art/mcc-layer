@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import List, Optional
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,6 +44,12 @@ class EgressSettings(BaseSettings):
     allowed_paths: Optional[str] = None       # "/charge,/campaigns/*/budget"
     allowed_body_fields: Optional[str] = None
     max_amount: Optional[int] = None          # CONSTRAIN cap on body.amount (if any)
+
+    # At most this many refused requests per principal in any trailing window;
+    # after that the proxy answers 429 without evaluating. 0 = no limit, and
+    # refused in enforcement mode. See egress_proxy.refusal_limit.
+    max_refusals: int = Field(default=30, ge=0)
+    refusal_window_seconds: int = Field(default=60, ge=10)
 
     # Destination safety (SSRF). Loopback/private allowed ONLY by explicit config
     # (test/dev); production keeps them off and relies on network policy.

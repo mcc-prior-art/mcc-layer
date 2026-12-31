@@ -53,7 +53,8 @@ class EgressHarness:
                  threshold: int = 3, n_evaluators: int = 3, env: Optional[Dict[str, str]] = None,
                  require_consensus: bool = True, allowed_query_params: str = "",
                  allowed_paths: Optional[str] = None,
-                 allowed_body_fields: Optional[str] = None) -> None:
+                 allowed_body_fields: Optional[str] = None,
+                 max_refusals: int = 30) -> None:
         self.upstream_port = _free_port()
         self.seen: List[Dict[str, Any]] = []
         self._start_upstream()
@@ -71,6 +72,7 @@ class EgressHarness:
             allowed_hosts="127.0.0.1", allowed_methods=allowed_methods, max_amount=max_amount,
             allowed_query_params=allowed_query_params,
             allowed_paths=allowed_paths, allowed_body_fields=allowed_body_fields,
+            max_refusals=max_refusals,
             allow_loopback=True, allow_http=True,  # test upstream is plain HTTP on loopback
             require_consensus=require_consensus,
             consensus_threshold=threshold, consensus_trust_config=tf.name,

@@ -50,6 +50,7 @@ from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsol
 
 from .config import EgressSettings
 from .executor import HTTPEgressExecutor
+from .refusal_limit import RefusalLimiter
 from .ssrf import DestinationPolicy, Resolver
 
 
@@ -239,6 +240,8 @@ def enforcement_problems(settings: EgressSettings) -> List[str]:
         problems.append("MCC_EGRESS_ALLOWED_PATHS is not set (every path on an allowed host)")
     if settings.allowed_body_fields is None:
         problems.append("MCC_EGRESS_ALLOWED_BODY_FIELDS is not set (every JSON body field)")
+    if settings.max_refusals == 0:
+        problems.append("MCC_EGRESS_MAX_REFUSALS is 0 (an agent may probe the policy without limit)")
     if settings.allow_loopback:
         problems.append("MCC_EGRESS_ALLOW_LOOPBACK is on (test-only)")
     return problems
@@ -282,6 +285,12 @@ class EgressRuntime:
         authority_policy = authority_policy_from_env(
             env, var_name="MCC_EGRESS_AUTHORITY_POLICY_CONFIG")
 
+        velocity_registry = velocity_registry_from_env(env)
+        self.refusal_limiter = RefusalLimiter(
+            velocity_registry, tenant_id=settings.tenant_id,
+            max_refusals=settings.max_refusals,
+            window_seconds=settings.refusal_window_seconds) if settings.max_refusals else None
+
         # Registries from the environment (Redis with no silent fallback; missing
         # required Redis refuses startup inside these builders).
         self.client = GovernedMCCClient(
@@ -293,7 +302,7 @@ class EgressRuntime:
             audit_path=settings.audit_log_path,
             nonce_registry=nonce_registry_from_env(env),
             idempotency_registry=idempotency_registry_from_env(env),
-            velocity_registry=velocity_registry_from_env(env),
+            velocity_registry=velocity_registry,
             approval_registry=approval_registry_from_env(env),
             challenge_registry=challenge_registry_from_env(env),
             consensus_required=settings.require_consensus,
@@ -334,8 +343,9 @@ class EgressRuntime:
     def record_refused_request(self, *, actor: str, resource: Optional[str], method: str,
                                host: Optional[str], transaction_id: Optional[str],
                                correlation_id: str, error_code: str) -> None:
-        """Audit a request refused before any policy decision (malformed, or a
-        destination the SSRF policy rejects). The refusal stands either way."""
+        """Audit a request refused before any policy decision (malformed, a
+        destination the SSRF policy rejects, or the refusal limit). The refusal
+        stands either way."""
         try:
             self.client.audit.append({
                 **_destination_fields(host, method), "kind": "egress_request_refused",

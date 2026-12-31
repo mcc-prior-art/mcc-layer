@@ -129,6 +129,11 @@ def test_the_enforcement_egress_proxy_needs_its_path_and_body_lists(name, pem, t
     assert "STARTED" in _start("egress_proxy.app", tmp_path, **{**env, name: ""}).stdout
 
 
+def test_the_enforcement_egress_proxy_needs_a_refusal_limit(pem, tmp_path):
+    r = _start("egress_proxy.app", tmp_path, **_egress_env(pem, MCC_EGRESS_MAX_REFUSALS="0"))
+    assert r.returncode != 0 and "MCC_EGRESS_MAX_REFUSALS" in r.stderr
+
+
 def test_the_reported_configuration_is_refused_with_every_reason(tmp_path):
     r = _start("gateway.app", tmp_path, MCC_DEPLOYMENT_MODE="enforcement")
     assert r.returncode != 0 and "STARTED" not in r.stdout

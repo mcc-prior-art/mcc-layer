@@ -351,6 +351,7 @@ mcc-layer/
 │   ├── runtime.py             ← embeds GovernedMCCClient (EgressAuthorityModel = AuthorityModel + unlisted query parameter names, URL paths and JSON body fields denied for every identity (MCC_EGRESS_ALLOWED_QUERY_PARAMS / _PATHS / _BODY_FIELDS; paths and body fields: not set = any, refused in enforcement); registries-from-env)
 │   ├── observability.py       ← instrumentation only (never decides): correlation ids, stable ErrorCode taxonomy + safe messages, redacted structured events, bounded-cardinality Prometheus Metrics (isolated registry), optional/no-op OTel span (export failures swallowed+counted)
 │   ├── app.py /livez /metrics ← liveness (process-only) + Prometheus /metrics; /ready validates Redis+audit-durable+consensus+credential provider (fail-closed 503); X-MCC-Correlation-Id propagated
+│   ├── refusal_limit.py       ← RefusalLimiter: at most MCC_EGRESS_MAX_REFUSALS refusals per principal and window (VelocityRegistry slots reserved before evaluation, released unless refused)
 │   ├── config.py / models.py  ← EgressSettings (trusted config) + strict request/response schemas (HTTPExecuteResponse.error_code = stable ErrorCode)
 ├── deploy/
 │   ├── observability/         ← operational assets: prometheus.yml (scrape), alerts.yml (audit/Redis/replay/consensus/credential/TLS/executor/DENY/readiness/telemetry), INCIDENT_RUNBOOK.md (detection→containment→recovery→evidence→rollback; RULE ZERO: never bypass MCC-Core)
@@ -523,6 +524,7 @@ mcc-layer/
     ├── _tls_harness.py        ← deterministic local CA + cert minter + HTTPS server runner (offline TLS tests)
     ├── test_egress_canonical.py ← canonicalization/hash binding: equivalence-stable, tamper-sensitive, clamp re-canonicalizes; rebuilt URL carries exactly the signed query (encoded &, =, #, +, %, CR/LF)
     ├── test_egress_decision_audit.py ← every egress decision that executes nothing (DENY, ESCALATE, CONSTRAIN awaiting consensus, SSRF/malformed refusal) is one audit record without raw path/query/header/body values; unwritable log: DENY stays DENY, ESCALATE opens no approval; executed and coordinator-refused requests are not double-recorded
+    ├── test_egress_refusal_limit.py ← per-principal refusal limit (429): probes stop at the limit, also concurrently; other principals, executions, ESCALATE and upstream failures unaffected; one audit record per window; registry down → 503; approval not consumed
     ├── test_egress_ssrf.py    ← SSRF: loopback/private/link-local/multicast/IPv6/CGNAT/metadata/rebinding/creds/scheme/port fail-closed
     ├── test_egress_https.py   ← HTTPS: valid TLS executes; expired/self-signed/untrusted/wrong-host rejected; HTTP rejected; peer-IP pin; mixed DNS
     ├── test_egress_redirects.py ← redirects: downgrade/private/creds/loop/max rejected; cross-origin sensitive-header stripping

@@ -77,6 +77,7 @@ class ErrorCode(str, Enum):
     QUERY_NOT_ALLOWED = "QUERY_NOT_ALLOWED"
     PATH_NOT_ALLOWED = "PATH_NOT_ALLOWED"
     BODY_NOT_ALLOWED = "BODY_NOT_ALLOWED"
+    REFUSAL_LIMIT_EXCEEDED = "REFUSAL_LIMIT_EXCEEDED"
     ESCALATION_REQUIRED = "ESCALATION_REQUIRED"
     CONSENSUS_REQUIRED = "CONSENSUS_REQUIRED"
     CONSENSUS_FAILED = "CONSENSUS_FAILED"
@@ -110,6 +111,7 @@ SAFE_MESSAGE: Dict[ErrorCode, str] = {
     ErrorCode.QUERY_NOT_ALLOWED: "query parameter not allowed by the egress policy",
     ErrorCode.PATH_NOT_ALLOWED: "URL path not allowed by the egress policy",
     ErrorCode.BODY_NOT_ALLOWED: "request body not allowed by the egress policy",
+    ErrorCode.REFUSAL_LIMIT_EXCEEDED: "too many refused requests; retry later",
     ErrorCode.ESCALATION_REQUIRED: "human approval required",
     ErrorCode.CONSENSUS_REQUIRED: "consensus evidence required",
     ErrorCode.CONSENSUS_FAILED: "consensus verification failed",
@@ -259,6 +261,9 @@ class Metrics:
                                              "Idempotency conflicts.", registry=r)
         self.velocity_violations = Counter("mcc_velocity_violations_total",
                                            "Velocity-limit violations.", registry=r)
+        self.refusal_limited = Counter("mcc_refusal_limited_total",
+                                       "Requests refused by the per-principal refusal limit.",
+                                       registry=r)
         self.redis_failures = Counter("mcc_redis_failures_total",
                                       "Redis/registry failures observed.", registry=r)
         self.redis_up = Gauge("mcc_redis_up", "1 if Redis is reachable at last check.",
@@ -315,6 +320,7 @@ class Metrics:
             ErrorCode.NONCE_REPLAY: self.nonce_replays.inc,
             ErrorCode.IDEMPOTENCY_CONFLICT: self.idempotency_conflicts.inc,
             ErrorCode.VELOCITY_EXCEEDED: self.velocity_violations.inc,
+            ErrorCode.REFUSAL_LIMIT_EXCEEDED: self.refusal_limited.inc,
             ErrorCode.MANDATE_INVALID: self.mandate_failures.inc,
             ErrorCode.AUDIT_WRITE_FAILED: self.audit_write_failures.inc,
             ErrorCode.CONSENSUS_FAILED: lambda: self.consensus.labels(result="failure").inc(),

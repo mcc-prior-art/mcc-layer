@@ -41,6 +41,7 @@ from .observability import (
     safe_message,
     span,
 )
+from .refusal_limit import RefusalLimited, RefusalLimiterUnavailable
 from .runtime import EgressRuntime
 from .ssrf import SSRFError, validate_destination
 
@@ -133,7 +134,7 @@ class EgressService:
 
         with span("egress.request", {"mcc.correlation_id": correlation_id,
                                      "http.method": req.method}, metrics=self.metrics):
-            resp, status = await self._dispatch(req, correlation_id)
+            resp, status = await self._limited_dispatch(req, correlation_id)
 
         latency = time.monotonic() - started
         code = self._error_code_for(resp)
@@ -160,6 +161,35 @@ class EgressService:
             except ValueError:
                 return ErrorCode.INTERNAL_ERROR
         return ErrorCode.OK if resp.executed else ErrorCode.GOVERNANCE_DENY
+
+    async def _limited_dispatch(self, req: HTTPExecuteRequest,
+                                correlation_id: str) -> Tuple[HTTPExecuteResponse, int]:
+        """``_dispatch`` under the per-principal refusal limit. ``req.actor`` is
+        the authenticated principal (``principal_binding_error``)."""
+        limiter = self.rt.refusal_limiter
+        if limiter is None:
+            return await self._dispatch(req, correlation_id)
+        try:
+            slot = await limiter.acquire(req.actor)
+        except RefusalLimited as exc:
+            code = ErrorCode.REFUSAL_LIMIT_EXCEEDED
+            if exc.first:
+                self.rt.record_refused_request(
+                    actor=req.actor, resource=req.resource, method=req.method,
+                    host=_host_of(req.url), transaction_id=req.transaction_id,
+                    correlation_id=correlation_id, error_code=code.value)
+            return self._resp(Outcome.DENY, reason=safe_message(code), error_code=code,
+                              correlation_id=correlation_id), 429
+        except RefusalLimiterUnavailable:
+            code = ErrorCode.DEPENDENCY_UNAVAILABLE
+            return self._resp(Outcome.DEPENDENCY_UNAVAILABLE, reason=safe_message(code),
+                              error_code=code, correlation_id=correlation_id), 503
+        resp, status = await self._dispatch(req, correlation_id)
+        # Only answers that reveal policy use up a slot: not an upstream or
+        # dependency failure, and not an ESCALATE or a consensus round.
+        if resp.outcome not in (Outcome.DENY, Outcome.INVALID_REQUEST):
+            await limiter.release(slot)
+        return resp, status
 
     async def _dispatch(self, req: HTTPExecuteRequest,
                         correlation_id: str) -> Tuple[HTTPExecuteResponse, int]:
@@ -430,6 +460,9 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
                                        reason=safe_message(ErrorCode.DEPENDENCY_UNAVAILABLE))
         body, status = await service.handle(req)
         response.status_code = status
+        if status == 429:
+            # Upper bound: by then every counted refusal has left the window.
+            response.headers["Retry-After"] = str(cfg.refusal_window_seconds)
         if body.correlation_id:
             response.headers["X-MCC-Correlation-Id"] = body.correlation_id
         return body
