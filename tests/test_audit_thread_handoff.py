@@ -34,7 +34,7 @@ def test_shared_path_no_polling(tmp_path, monkeypatch):
     monkeypatch.setattr(audit.time, "sleep", unexpected_sleep)
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(write, range(8)))
-    assert len(synced) == 80
+    assert len(synced) == 80 + 1  # every append, and the creation of the head file
     assert audit.AuditLog.verify_chain(path)
     with open(path, encoding="utf-8") as journal:
         assert sorted(json.loads(row)["id"] for row in journal) == list(range(80))

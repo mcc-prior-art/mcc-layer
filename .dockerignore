@@ -14,6 +14,7 @@ secrets/
 **/*.key
 **/credential.json
 **/agent_credentials.json
+**/*.jsonl.head
 .git
 **/node_modules
 **/__pycache__

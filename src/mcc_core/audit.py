@@ -231,6 +231,55 @@ class AuditCorruptionError(Exception):
     """
 
 
+# The head file is overwritten in place with one fixed-size write, so a crash
+# leaves either the previous head or the new one.
+_HEAD_BYTES = 128
+
+
+def _head_path(path: str) -> str:
+    return path + ".head"
+
+
+def _format_head(offset: int, entry_hash: str) -> str:
+    return f"{offset}:{entry_hash}"
+
+
+def _read_head(path: str) -> "str | None":
+    """The recorded head (``<end offset>:<hash>``), or None when there is none:
+    a log written before heads existed."""
+    try:
+        with open(_head_path(path), "rb") as fh:
+            raw = fh.read(_HEAD_BYTES + 1)
+    except FileNotFoundError:
+        return None
+    return raw.decode("ascii", "replace").strip() or None
+
+
+def _holds(path: str, head: str) -> bool:
+    """True if the record that ``head`` names is still in the log, at the same
+    place. A log behind its head was truncated; one with another record there
+    was rewritten. Records after it are fine: a crash can leave the head behind."""
+    try:
+        offset_text, _, entry_hash = head.partition(":")
+        offset = int(offset_text)
+        if offset <= 0 or not entry_hash:
+            return False
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() < offset:
+                return False
+            start, tail = offset, b""
+            while start > 0 and b"\n" not in tail[:-1]:
+                step = min(max(_TAIL_INITIAL_CHUNK_BYTES, len(tail)), start)
+                start -= step
+                fh.seek(start)
+                tail = fh.read(step) + tail
+        line = tail[:-1].rpartition(b"\n")[2]
+        return tail.endswith(b"\n") and json.loads(line).get("hash") == entry_hash
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 class AuditLog:
     def __init__(self, path: str, *, lock_timeout_seconds: float = DEFAULT_LOCK_TIMEOUT_SECONDS) -> None:
         self.path = path
@@ -363,6 +412,12 @@ class AuditLog:
         visible on disk.
         """
         with self._locked():
+            head = _read_head(self.path)
+            if head is not None and not _holds(self.path, head):
+                raise AuditCorruptionError(
+                    f"audit log no longer contains the last record written to it "
+                    f"(path={self.path!r}): it was truncated, rewritten or replaced"
+                )
             last = self._read_last_entry(tolerate_parse_errors=False)
             authoritative_prev_hash = (
                 str(last.get("hash", GENESIS)) if last is not None else GENESIS
@@ -379,6 +434,7 @@ class AuditLog:
                     fh.write(json.dumps(entry, sort_keys=True) + "\n")
                     fh.flush()
                     os.fsync(fh.fileno())
+                    self._write_head(_format_head(fh.tell(), entry["hash"]))
                 except Exception:
                     try:
                         fh.truncate(start_pos)
@@ -390,6 +446,32 @@ class AuditLog:
             # the local cache now.
             self.prev_hash = entry["hash"]
         return entry
+
+    def _write_head(self, head: str) -> None:
+        """Record what the log now ends with. Not fsynced on every append: after
+        a power loss it may be behind the log, never ahead of it."""
+        target = _head_path(self.path)
+        created = not os.path.exists(target)
+        fd = os.open(target, os.O_CREAT | os.O_WRONLY, 0o644)
+        try:
+            os.pwrite(fd, head.ljust(_HEAD_BYTES - 1).encode("ascii") + b"\n", 0)
+            if created:
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def verified_head_safe(self, anchor: "str | None" = None) -> "tuple[bool, str | None]":
+        """``verify_chain_safe()`` that also requires the record named by
+        ``anchor``, a head this method returned earlier and that the caller kept
+        outside the log's storage. Returns (ok, current head)."""
+        with self._locked():
+            if not self.verify_chain(self.path):
+                return False, None
+            if anchor is not None and not _holds(self.path, anchor):
+                return False, None
+            last = self._read_last_entry(tolerate_parse_errors=False)
+            head = _format_head(os.path.getsize(self.path), str((last or {}).get("hash", "")))
+            return True, head if _holds(self.path, head) else anchor
 
     def verify_chain_safe(self) -> bool:
         """Full-chain verification (``verify_chain()``), performed while
@@ -465,9 +547,19 @@ class AuditLog:
 
     @staticmethod
     def verify_chain(path: str) -> bool:
-        """Recompute every entry hash and check linkage. The legacy genesis
-        record is accepted as the trust anchor; everything else must verify."""
+        """Recompute every entry hash, check linkage, and check that the log
+        still contains the last record written to it (``<path>.head``). The
+        legacy genesis record is accepted as the trust anchor; everything else
+        must verify.
+
+        The head file lies next to the log. Whoever can rewrite both, or delete
+        the head, passes this check; the head kept by ``audit_integrity`` and
+        signed checkpoints (``mcc_checkpoint``) are the outside references."""
         try:
+            # Read before the log, which may grow meanwhile.
+            head = _read_head(path)
+            if head is not None and not _holds(path, head):
+                return False
             entries: List[Dict[str, Any]] = []
             with open(path, "r", encoding="utf-8") as fh:
                 for line in fh:
