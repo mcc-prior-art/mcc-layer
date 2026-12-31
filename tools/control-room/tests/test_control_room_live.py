@@ -80,7 +80,8 @@ def test_decisions_come_from_the_real_policy_path(scenario_results, scenario_id,
 
 # 3. Issued tokens are generated and signed by the existing runtime.
 def test_decision_token_is_genuinely_signed_by_the_running_gateway(runtime):
-    client = client_for(runtime)
+    # F1: agent/payments-bot is a registered agent -> its OWN credential.
+    client = client_for(runtime, "agent/payments-bot")
     health = client.health()
     public_key: Ed25519PublicKey = public_key_from_b64(health["signing"]["public_key_b64"])
 
@@ -181,13 +182,21 @@ def test_gateway_operates_via_plain_http_without_any_control_room_code(runtime):
     call path at all -- no MCCGatewayClient, no server.py, no scenarios.py,
     just a bare HTTP POST. Proves the runtime this fixture started needs
     nothing from this package to serve a real request end to end."""
+    # F1b: the caller authenticates as the identity it evaluates (its own
+    # registered key); the shared tenant key obtains no decision.
     resp = httpx.post(
         f"{runtime.gateway_url}/evaluate",
-        headers={"x-api-key": runtime.api_key},
+        headers={"x-api-key": runtime.agent_keys["agent/ops-bot"]},
         json={"identity": "agent/ops-bot", "action": "read_infra", "context": {}},
     )
     assert resp.status_code == 200
     assert resp.json()["decision"] in ("ALLOW", "DENY", "ESCALATE", "CONSTRAIN")
+    shared = httpx.post(
+        f"{runtime.gateway_url}/evaluate",
+        headers={"x-api-key": runtime.api_key},
+        json={"identity": "agent/ops-bot", "action": "read_infra", "context": {}},
+    )
+    assert shared.status_code == 403
 
 
 # 10. Control Room failure has no effect on MCC-Core operation.
@@ -230,6 +239,8 @@ def test_no_secrets_reach_the_http_responses(runtime, scenario_results):
     everything = "\n".join(blobs)
     assert runtime.operator_key not in everything
     assert runtime.api_key not in everything
+    for agent_key in runtime.agent_keys.values():   # F1: per-agent keys never reach the browser
+        assert agent_key not in everything
     for key in runtime.evaluator_keys:
         # The private key material itself, in every representation the
         # cryptography library can produce it in, must never appear.

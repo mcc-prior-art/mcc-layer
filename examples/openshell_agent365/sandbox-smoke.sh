@@ -21,7 +21,7 @@ openshell status
 
 # Never send the checkout, its git credentials or host environment to Docker.
 mkdir "$tmp/build"
-cp --parents src/mcc_core/{__init__,authority,core,profiles,signing}.py \
+cp --parents src/mcc_core/{__init__,agent_identity,authority,core,profiles,signing}.py \
   src/mcc_proposal/{__init__,binding,models,registry,service,transport}.py \
   integrations/mcp/{__init__,backend,protocol,server}.py \
   examples/_demo_server.py "$pilot"/{smoke.py,tls_fixture.py,egress_probe.py,bridge.py,agent365.json} "$tmp/build/"

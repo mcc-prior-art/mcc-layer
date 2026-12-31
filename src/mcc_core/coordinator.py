@@ -93,6 +93,8 @@ class EnforcementCoordinator:
         require_challenge: bool = False,
         time_source: Optional[TrustedTimeSource] = None,
         max_dispatch_staleness_seconds: Optional[float] = None,
+        integrity_monitor: Optional[Any] = None,
+        bind_consensus_tenant: bool = False,
     ) -> None:
         self.gate = gate
         self.idempotency = idempotency
@@ -164,6 +166,12 @@ class EnforcementCoordinator:
         # expired, reused, or mismatched challenges fail closed before execution.
         self.challenges = challenges
         self.require_challenge = require_challenge
+        # F1: a tenant-bound coordinator (the gateway's) re-verifies consensus
+        # votes against the token's signed tenant_id and consumes a challenge
+        # only if it was issued for that tenant. Unscoped embedders (egress
+        # proxy runtime, MVP interceptor, main.py) keep the previous binding;
+        # a tenant-scoped challenge is never consumable by them.
+        self.bind_consensus_tenant = bind_consensus_tenant
         # Optional actuation-time revocation re-check: a mandate revoked between
         # decision and execution must still block. When configured, a token that
         # names a mandate_id is checked here; REVOKED or an unconfirmable status
@@ -174,6 +182,15 @@ class EnforcementCoordinator:
         # consumed single-use here, bound to the exact operation. Replay,
         # mismatch, or backend failure fails closed before execution.
         self.approvals = approvals
+        # P2-A3: optional fail-closed audit-integrity DISPATCH gate (an
+        # ``mcc_core.audit_integrity.AuditIntegrityMonitor``, typed loosely
+        # here -- ``audit_integrity`` is not imported at module level so
+        # this module's own import surface stays unchanged for every
+        # existing caller that does not configure one). ``None`` (default)
+        # disables the check entirely, matching this class's pre-existing
+        # behavior exactly -- zero behavior change for every existing
+        # caller/test. See ``enforce()``'s first statement.
+        self.integrity_monitor = integrity_monitor
 
     def _record(self, **fields: Any) -> Optional[str]:
         try:
@@ -194,6 +211,31 @@ class EnforcementCoordinator:
         evidence: Optional[Dict[str, Any]] = None,
         now: Optional[int] = None,
     ) -> ActuationResult:
+        # P2-A3: audit-integrity fail-closed DISPATCH boundary -- the VERY
+        # FIRST check in this method, before even the trusted-now
+        # resolution below. This is deliberately a SEPARATE, independent
+        # boundary from GovernanceService's own issuance-time gate
+        # (gateway/governance_service.py's ``_integrity_gate``), not a
+        # substitute for it: a caller that reaches ``enforce()`` directly
+        # -- bypassing GovernanceService entirely (the "direct API bypass"
+        # scenario) -- is still blocked here. No token/binding/nonce
+        # check, no idempotency/velocity reservation, no audit write other
+        # than the rejection record below, and no actuator call ever
+        # happens before this. ``None`` (default) disables the check
+        # entirely, matching this class's pre-existing behavior exactly --
+        # zero behavior change for every existing caller/test that does
+        # not configure one.
+        if self.integrity_monitor is not None:
+            integrity_state = await self.integrity_monitor.current_state()
+            if getattr(integrity_state, "value", integrity_state) != "HEALTHY":
+                reason = (
+                    "AUDIT_INTEGRITY_NOT_HEALTHY: audit-chain integrity state is "
+                    f"{getattr(integrity_state, 'value', integrity_state)!s}; fail-closed "
+                    "before any gate/idempotency/velocity/audit/executor step"
+                )
+                self._record(kind="actuation_rejected", action=action, reason=reason)
+                return ActuationResult(ActuationStatus.BLOCKED, reason)
+
         # Clock-skew hardening (PR #122 round 4): resolve ONE trusted `now`
         # for this call's gate/consensus/challenge/approval checks below --
         # never for VelocityRegistry.reserve()/release(), which keeps using
@@ -280,7 +322,9 @@ class EnforcementCoordinator:
                 result = self.consensus_verifier.verify(
                     consensus_votes, action=action, payload=payload,
                     actor=token.get("actor_id"), resource=token.get("resource_id"),
-                    policy_hash=token.get("policy_hash"), nonce=token.get("nonce"), now=trusted_now)
+                    policy_hash=token.get("policy_hash"), nonce=token.get("nonce"), now=trusted_now,
+                    **({"tenant_id": token.get("tenant_id") or ""}
+                       if self.bind_consensus_tenant else {}))
             if result is None or result.verdict != Verdict.ALLOW:
                 reason = ("consensus required: " +
                           (result.reason if result is not None else
@@ -310,6 +354,7 @@ class EnforcementCoordinator:
                 policy_hash=token.get("policy_hash"),
                 nonce=token.get("nonce"),
                 now=trusted_now,
+                **({"tenant_id": token.get("tenant_id")} if self.bind_consensus_tenant else {}),
             )
             if not consumed.ok:
                 reason = f"challenge {challenge_id} not consumable: {consumed.reason}"
@@ -351,6 +396,8 @@ class EnforcementCoordinator:
                 # V05: the signed, gate-verified tenant (validated non-empty
                 # above), so an approval is consumed only within its own tenant.
                 tenant_id=tenant_id,
+                # F1b: ... and only by the actor it was requested for.
+                actor_id=token.get("actor_id"),
             )
             if not consumed.ok:
                 reason = f"approval {approval_id} not consumable: {consumed.reason}"

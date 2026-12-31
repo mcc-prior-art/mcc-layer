@@ -176,6 +176,58 @@ def test_each_development_setting_alone_refuses_startup(module, env, override, n
     assert AGENT_KEY not in r.stderr and OPERATOR_KEY not in r.stderr
 
 
+# ---- legacy isolation modes ----
+
+IDENTITY_LEGACY = {"MCC_AGENT_IDENTITY_MODE": "legacy-shared-key"}
+TENANT_LEGACY = {"MCC_MANDATE_TENANT_MODE": "legacy-unscoped"}
+
+
+@pytest.mark.parametrize("module,env,legacy", [
+    ("gateway.app", _gateway_env, IDENTITY_LEGACY),
+    ("gateway.app", _gateway_env, TENANT_LEGACY),
+    ("main", _main_env, IDENTITY_LEGACY),
+    ("egress_proxy.app", _egress_env, IDENTITY_LEGACY),
+])
+def test_legacy_isolation_modes_refuse_enforcement_startup(module, env, legacy, pem, tmp_path):
+    r = _start(module, tmp_path, **env(pem, **legacy))
+    assert r.returncode != 0 and "STARTED" not in r.stdout
+    assert "EnforcementConfigError" in r.stderr and next(iter(legacy)) in r.stderr
+
+
+@pytest.mark.parametrize("module", ["gateway.app", "main", "egress_proxy.app"])
+def test_legacy_isolation_modes_still_work_in_reference_mode(module, tmp_path):
+    r = _start(module, tmp_path, **IDENTITY_LEGACY, **TENANT_LEGACY)
+    assert "STARTED" in r.stdout, r.stderr[-2000:]
+
+
+def test_the_shared_identity_selector_refuses_for_every_other_service():
+    """The quorum, the pilot execution API, the proposal transport and the
+    interceptor all select their mode through this one function."""
+    from mcc_core.agent_identity import agent_identity_mode_from_env
+
+    enforcement = {"MCC_DEPLOYMENT_MODE": "enforcement"}
+    assert agent_identity_mode_from_env(enforcement) == "strict"
+    assert agent_identity_mode_from_env(IDENTITY_LEGACY) == "legacy-shared-key"
+    with pytest.raises(EnforcementConfigError):
+        agent_identity_mode_from_env({**enforcement, **IDENTITY_LEGACY})
+
+
+@pytest.mark.parametrize("kw", [{"agent_identity_mode": "legacy-shared-key"},
+                                {"mandate_tenant_mode": "legacy-unscoped"}])
+def test_a_legacy_mode_passed_in_process_is_refused_in_enforcement(monkeypatch, kw):
+    from gateway.governance_service import GovernanceService
+    from gateway.trust import TrustSet
+    from mcc_core import InMemoryRevocationRegistry
+
+    args = dict(engine=None, coordinator=None, trust_set=TrustSet(), approvals=None,
+                revocation_registry=InMemoryRevocationRegistry(), **kw)
+    monkeypatch.delenv("MCC_DEPLOYMENT_MODE", raising=False)
+    assert GovernanceService(**args) is not None
+    monkeypatch.setenv("MCC_DEPLOYMENT_MODE", "enforcement")
+    with pytest.raises(EnforcementConfigError):
+        GovernanceService(**args)
+
+
 # ---- request-level mode ----
 
 @pytest.mark.parametrize("enforcement,expected", [(True, True), (False, False)])

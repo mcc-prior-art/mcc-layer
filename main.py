@@ -247,10 +247,65 @@ class PolicyDecision(BaseModel):
 
 # ---------- Auth ----------
 
-def get_tenant(x_api_key: str = Header(...)) -> Dict[str, str]:
-    if x_api_key != settings.api_key:
-        raise HTTPException(status_code=401, detail="INVALID_API_KEY")
-    return {"tenant": "demo"}
+# F1b: per-principal identity. The tenant AND the principal come from the
+# presented credential (MCC_AGENT_CREDENTIALS_CONFIG, SHA-256 hashes only),
+# never from session_id/body. In strict mode (MCC_AGENT_IDENTITY_MODE, the
+# default) the single MCC_API_KEY is refused (403 AGENT_IDENTITY_REQUIRED):
+# a shared tenant key cannot choose whose decision token is minted. Without
+# a registry, strict mode serves no decisions at all (fail closed). Before
+# F1b any MCC_API_KEY holder chose the token subject via session_id and
+# could read another caller's cached response by reusing its
+# idempotency_key (reproduced on 0315574).
+from mcc_core.agent_identity import (  # noqa: E402
+    AGENT_IDENTITY_LEGACY,
+    agent_identity_mode_from_env,
+    agent_registry_from_env,
+)
+
+IDENTITY_MODE = agent_identity_mode_from_env(os.environ)
+AGENT_CREDENTIALS = agent_registry_from_env(os.environ)   # malformed file -> refuse to start
+if AGENT_CREDENTIALS is not None and AGENT_CREDENTIALS.principals_in_multiple_tenants():
+    # The governance pipeline binds challenges and votes to the actor (the
+    # authenticated principal), not to the tenant; a principal id shared by
+    # two tenants would make that binding ambiguous. Refuse (fail closed).
+    raise RuntimeError("MCC_AGENT_CREDENTIALS_CONFIG registers a principal in more than one "
+                       "tenant; principal ids must be unique for main.py")
+
+
+def get_tenant(x_api_key: str = Header(...)) -> Dict[str, Optional[str]]:
+    """``{"tenant", "principal"}`` of the authenticated caller. ``principal``
+    is ``None`` only for the shared key in explicit legacy mode."""
+    if AGENT_CREDENTIALS is not None:
+        res = AGENT_CREDENTIALS.authenticate(x_api_key)
+        if res.agent is not None:
+            return {"tenant": res.agent.tenant_id, "principal": res.agent.principal_id}
+        if res.error == "AGENT_CREDENTIAL_REVOKED":
+            raise HTTPException(status_code=403, detail=res.error)
+    if x_api_key == settings.api_key:
+        if IDENTITY_MODE == AGENT_IDENTITY_LEGACY:
+            return {"tenant": "demo", "principal": None}
+        raise HTTPException(status_code=403, detail=(
+            "AGENT_IDENTITY_REQUIRED: the shared tenant key cannot obtain decisions; "
+            "authenticate as an individually registered principal"))
+    raise HTTPException(status_code=401, detail="INVALID_API_KEY")
+
+
+def _actor_for(tenant_ctx: Dict[str, Optional[str]], session_id: str) -> str:
+    """F1b: the token subject/actor IS the authenticated principal. The
+    caller's session_id must name that same principal (``agent/<session_id>``)
+    -- it is never proof of identity. Refused (403) before any policy
+    evaluation, audit record, challenge or token. Legacy shared key only:
+    the pre-F1b caller-asserted ``agent/<session_id>``."""
+    claimed = f"agent/{session_id}"
+    principal = tenant_ctx.get("principal")
+    if principal is None:
+        if IDENTITY_MODE == AGENT_IDENTITY_LEGACY:
+            return claimed
+        raise HTTPException(status_code=403, detail="AGENT_IDENTITY_REQUIRED; fail-closed")
+    if claimed != principal:
+        raise HTTPException(status_code=403, detail=(
+            "AGENT_PRINCIPAL_MISMATCH: session_id does not name the authenticated principal"))
+    return principal
 
 
 # ---------- OPA Adapter ----------
@@ -653,8 +708,10 @@ IDEM_CACHE_MAX_ENTRIES = 10_000
 class MCC:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
-        # key -> (expires_at_unix, response); entries live no longer than a token
-        self._idem_cache: Dict[str, tuple] = {}
+        # (tenant, principal, idempotency_key) ->
+        #     (expires_at_unix, (operation_digest, response));
+        # entries live no longer than a token
+        self._idem_cache: Dict[tuple, tuple] = {}
         self.opa = OPAAdapter(
             base_url=settings.opa_url,
             data_path=settings.opa_data_path,
@@ -734,32 +791,91 @@ class MCC:
     def _trace(self, session_id: str) -> str:
         return hashlib.sha256((session_id + str(uuid.uuid4())).encode()).hexdigest()[:12]
 
-    def _idem_get(self, key: str) -> Optional[EvaluateResponse]:
+    @staticmethod
+    def _operation_digest(req: EvaluateRequest) -> Optional[str]:
+        """The operation an idempotency key stands for: the exact action,
+        resource and args, in the canonical form the decision token signs.
+        ``None`` when the args cannot be canonicalized: such a request is
+        never served from the cache and never stored in it."""
+        try:
+            return hash_payload({"action": req.intent, "resource": req.resource,
+                                 "args": req.args})
+        except Exception:
+            return None
+
+    def _idem_get(self, key: tuple) -> Optional[tuple]:
+        """The live ``(operation_digest, response)`` stored for ``key``."""
         entry = self._idem_cache.get(key)
         if entry is None:
             return None
-        expires_at, cached = entry
+        expires_at, stored = entry
         if time.time() >= expires_at:
             self._idem_cache.pop(key, None)
             return None
-        return cached
+        return stored
 
-    def _idem_put(self, key: str, result: EvaluateResponse) -> None:
+    async def _idem_conflict(self, *, tenant: str, req: EvaluateRequest, trace_id: str,
+                             digest: Optional[str]) -> EvaluateResponse:
+        """The key already stands for a DIFFERENT operation: DENY, no token.
+        The stored entry is left as it is, so the original operation keeps
+        its answer. The refusal is audited; an unwritable audit log does not
+        change it."""
+        reason = ("IDEMPOTENCY_KEY_CONFLICT: idempotency_key was already used for a "
+                  "different operation; fail-closed")
+        try:
+            async with self._lock:
+                self.audit.append(
+                    {
+                        "tenant": tenant,
+                        "session_id": req.session_id,
+                        "intent": req.intent,
+                        "operation_digest": digest,
+                        "decision": Decision.DENY.value,
+                        "reason": reason,
+                        "trace_id": trace_id,
+                        "policy_engine": "idempotency",
+                        "policy_ref": "idempotency-conflict",
+                    }
+                )
+        except Exception:
+            logger.error("audit write failed on idempotency conflict | trace=%s", trace_id)
+        DECISIONS.labels(decision=Decision.DENY.value).inc()
+        logger.warning("DENY | intent=%s | trace=%s | reason=%s", req.intent, trace_id, reason)
+        return EvaluateResponse(
+            decision=Decision.DENY,
+            trace_id=trace_id,
+            reason=reason,
+            policy_engine="idempotency",
+            policy_ref="idempotency-conflict",
+        )
+
+    def _idem_put(self, key: tuple, digest: str, result: EvaluateResponse) -> None:
         if len(self._idem_cache) >= IDEM_CACHE_MAX_ENTRIES:
             now = time.time()
             for stale in [k for k, (exp, _) in self._idem_cache.items() if exp <= now]:
                 self._idem_cache.pop(stale, None)
             while len(self._idem_cache) >= IDEM_CACHE_MAX_ENTRIES:
                 self._idem_cache.pop(next(iter(self._idem_cache)))
-        self._idem_cache[key] = (time.time() + settings.token_ttl_seconds, result)
+        self._idem_cache[key] = (time.time() + settings.token_ttl_seconds, (digest, result))
 
-    async def evaluate(self, tenant: str, req: EvaluateRequest) -> EvaluateResponse:
+    async def evaluate(self, tenant: str, req: EvaluateRequest,
+                       actor: Optional[str] = None) -> EvaluateResponse:
         trace_id = self._trace(req.session_id)
+        actor = actor or f"agent/{req.session_id}"
+        # F1b: the response cache is per (tenant, PRINCIPAL, key) -- a cached
+        # decision token is never served to another principal. A tuple, not a
+        # joined string: ids and keys may themselves contain the separator.
+        idem_cache_key = (tenant, actor, req.idempotency_key)
+        # The cached answer is valid ONLY for the operation it was given for.
+        operation_digest = self._operation_digest(req) if req.idempotency_key else None
 
         if req.idempotency_key:
-            cached = self._idem_get(f"{tenant}:{req.idempotency_key}")
-            if cached is not None:
-                return cached
+            stored = self._idem_get(idem_cache_key)
+            if stored is not None:
+                if operation_digest is None or stored[0] != operation_digest:
+                    return await self._idem_conflict(
+                        tenant=tenant, req=req, trace_id=trace_id, digest=operation_digest)
+                return stored[1]
 
         violation = (_payment_amount_violation(req.args)
                      if req.intent == "send_payment" else None)
@@ -818,7 +934,7 @@ class MCC:
                 # Any failure fails closed -> DENY (no verified decision, no
                 # execution).
                 ok, token, gov_reason, quorum_evidence = await self.governance.decide(
-                    actor=f"agent/{req.session_id}",
+                    actor=actor,
                     action=req.intent,
                     resource=req.resource,
                     args=req.args,
@@ -860,7 +976,7 @@ class MCC:
                         raise RuntimeError("decision engine unavailable")
                     decision_token = self.engine.issue_token(
                         verdict=policy_decision.decision.value,
-                        subject=f"agent/{req.session_id}",
+                        subject=actor,
                         action=req.intent,
                         payload=req.args,
                         constraints=policy_decision.constraints,
@@ -903,8 +1019,15 @@ class MCC:
             quorum=quorum_evidence,
         )
 
-        if req.idempotency_key:
-            self._idem_put(f"{tenant}:{req.idempotency_key}", result)
+        if req.idempotency_key and operation_digest is not None:
+            # Re-checked with no await before the store: a concurrent request
+            # may have claimed the key for another operation while this one was
+            # being evaluated. This request's token is then never released.
+            stored = self._idem_get(idem_cache_key)
+            if stored is not None and stored[0] != operation_digest:
+                return await self._idem_conflict(
+                    tenant=tenant, req=req, trace_id=trace_id, digest=operation_digest)
+            self._idem_put(idem_cache_key, operation_digest, result)
 
         DECISIONS.labels(decision=result.decision.value).inc()
 
@@ -919,14 +1042,15 @@ class MCC:
 
         return result
 
-    async def issue_challenge(self, tenant: str, req: ChallengeRequest) -> ChallengeResponse:
+    async def issue_challenge(self, tenant: str, req: ChallengeRequest,
+                              actor: Optional[str] = None) -> ChallengeResponse:
         if self.governance is None:
             raise HTTPException(
                 status_code=409,
                 detail="governance layer not configured; challenge unavailable",
             )
         rec = await self.governance.issue_challenge(
-            actor=f"agent/{req.session_id}", action=req.intent,
+            actor=actor or f"agent/{req.session_id}", action=req.intent,
             resource=req.resource, args=req.args,
         )
         view = rec.public_view()
@@ -969,7 +1093,8 @@ async def evaluate_challenge(req: ChallengeRequest, tenant_ctx: Dict[str, str] =
     # Phase A — Propose / Challenge: the gateway issues the one-time, nonce-bound
     # challenge for this exact (actor, action, resource, payload, policy). The
     # client gathers evaluator votes bound to it, then calls POST /evaluate.
-    return await mcc.issue_challenge(tenant_ctx["tenant"], req)
+    actor = _actor_for(tenant_ctx, req.session_id)       # F1b: before any challenge
+    return await mcc.issue_challenge(tenant_ctx["tenant"], req, actor=actor)
 
 
 @app.post("/evaluate", response_model=EvaluateResponse)
@@ -978,8 +1103,9 @@ async def evaluate(req: EvaluateRequest, tenant_ctx: Dict[str, str] = Depends(ge
     # N-of-M quorum over cryptographically verified evaluator votes from distinct
     # trusted evaluator identities -> ExecutionGate -> nonce consume -> challenge
     # consume -> hash-chain audit. Fail-closed throughout.
+    actor = _actor_for(tenant_ctx, req.session_id)       # F1b: before policy/audit/token
     with LATENCY.time():
-        return await mcc.evaluate(tenant_ctx["tenant"], req)
+        return await mcc.evaluate(tenant_ctx["tenant"], req, actor=actor)
 
 
 @app.get("/health")

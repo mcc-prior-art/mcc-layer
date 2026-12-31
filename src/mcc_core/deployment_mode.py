@@ -102,6 +102,19 @@ def refuse_development_settings(problems: Iterable[Optional[str]]) -> None:
         raise EnforcementConfigError(found)
 
 
+def refuse_legacy_isolation(setting: str, mode: str,
+                            env: Optional[Mapping[str, str]] = None) -> None:
+    """Refuse a legacy isolation mode in an enforcement deployment.
+
+    The legacy modes exist for migration and switch off tenant isolation or
+    per-agent identity. Called wherever such a mode is selected, so every
+    service that honours the setting refuses it, not only the ones with an
+    ``enforcement_problems`` list."""
+    if is_enforcement_mode(env):
+        raise EnforcementConfigError(
+            [f"{setting}={mode} disables an isolation guarantee (migration only)"])
+
+
 def deployment_mode_from_env(env: Optional[Mapping[str, str]] = None) -> str:
     """Return ``"reference"`` (default) or ``"enforcement"``.
 
@@ -129,5 +142,6 @@ __all__ = [
     "deployment_mode_from_env",
     "is_enforcement_mode",
     "refuse_development_settings",
+    "refuse_legacy_isolation",
     "service_key_problems",
 ]

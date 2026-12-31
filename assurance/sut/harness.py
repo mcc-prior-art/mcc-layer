@@ -30,6 +30,32 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+
+# F1b: the actuator (egress proxy) authenticates INDIVIDUAL principals. Each
+# actor the assurance workstreams submit as holds its own key, derived from
+# the actuator's service key; the service key itself is never registered and
+# grants no identity. The registry stores SHA-256 hashes only.
+ACTUATOR_PRINCIPALS = ("agent/egress", "agent/an-impostor", "agent/negative-control-bot",
+                       "agent/ops-bot", "attacker")
+ACTUATOR_TENANT = "governed-agent-demo"
+
+
+def actuator_agent_key(service_key: str, actor: Optional[str]) -> str:
+    """The credential ``actor`` presents to the actuator (the service key if
+    no actor is named -- which a strict actuator refuses)."""
+    return f"{service_key}::agent::{actor}" if actor else service_key
+
+
+def write_actuator_agent_registry(directory: str, service_key: str) -> str:
+    from mcc_core.agent_identity import hash_agent_key
+    path = os.path.join(directory, "actuator-agent-credentials.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"agents": [
+            {"credential_id": f"assurance-{i}", "tenant_id": ACTUATOR_TENANT, "principal_id": p,
+             "key_sha256": hash_agent_key(actuator_agent_key(service_key, p)), "status": "active"}
+            for i, p in enumerate(ACTUATOR_PRINCIPALS)]}, f)
+    return path
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FAR_FUTURE = 4_000_000_000
 # V05: the trusted, server-side tenant of the SUT gateway (set explicitly on
@@ -111,14 +137,16 @@ class SystemUnderTest:
 
     def gateway_votes(self, *, action: str, payload: Dict[str, Any], actor: str, nonce: str,
                        resource: Optional[str] = None, not_after: int = FAR_FUTURE,
-                       count: Optional[int] = None, verdict: str = "ALLOW") -> List[Dict[str, Any]]:
+                       count: Optional[int] = None, verdict: str = "ALLOW",
+                       tenant_id: Optional[str] = SUT_TENANT_ID) -> List[Dict[str, Any]]:
         from mcc_core.consensus import issue_vote
 
         n = count if count is not None else len(self._evaluators)
         return [
             issue_vote(self._evaluators[i], evaluator_id=self._evaluators[i].kid, verdict=verdict,
                        action=action, payload=payload, actor=actor, not_before=0, not_after=not_after,
-                       resource=resource, policy_hash=self.policy_hash, nonce=nonce)
+                       resource=resource, policy_hash=self.policy_hash, nonce=nonce,
+                       tenant_id=tenant_id)
             for i in range(n)
         ]
 
@@ -260,6 +288,23 @@ class SystemUnderTest:
                 self._procs[i] = self._notify_process
         _wait_ready(f"{self.notify_url}/health")
 
+    def actuator_key(self, actor: Optional[str] = "agent/egress") -> str:
+        """F1b: the per-principal credential ``actor`` presents to the
+        actuator's ``/v1/http/execute`` (the actuator resolves the principal
+        from it and refuses a body ``actor`` naming anyone else)."""
+        return actuator_agent_key(self.actuator_api_key, actor)
+
+    def agent_key(self, principal_id: str) -> str:
+        """V05 (part 2): the per-agent credential ``principal_id`` presents as
+        ``X-API-Key`` on the Gateway's identity routes (``/mandates/execute``,
+        ``/approvals``, ``/approvals/{id}/execute``). ``api_key`` remains the
+        tenant's shared key, which grants no agent identity there. The
+        in-process SUT registers these keys for
+        ``tests.interoperability.harness.AGENT_PRINCIPALS``; an external
+        gateway (``connect_external``) must register the same derivation."""
+        from tests._agent_credentials import derived_agent_key
+        return derived_agent_key(self.api_key, principal_id)
+
     def gateway_audit_chain_valid(self) -> bool:
         """The Gateway's own ``GET /verify`` -- real HTTP, independently
         recomputes and checks the append-only hash-chain audit log.
@@ -314,7 +359,8 @@ class SystemUnderTest:
 
     def gateway_vote_as(self, *, evaluator_index: int, verdict: str, action: str, payload: Dict[str, Any],
                          actor: str, nonce: str, resource: Optional[str] = None,
-                         policy_hash: Optional[str] = None) -> Dict[str, Any]:
+                         policy_hash: Optional[str] = None,
+                         tenant_id: Optional[str] = SUT_TENANT_ID) -> Dict[str, Any]:
         """One vote from a specific, genuinely TRUSTED gateway evaluator
         (identified by index into the pool the Gateway's own trust config
         was built from), with an explicit verdict -- e.g. a trusted DENY
@@ -328,12 +374,13 @@ class SystemUnderTest:
         return issue_vote(
             evaluator, evaluator_id=evaluator.kid, verdict=verdict, action=action, payload=payload,
             actor=actor, not_before=0, not_after=FAR_FUTURE, resource=resource,
-            policy_hash=policy_hash, nonce=nonce,
+            policy_hash=policy_hash, nonce=nonce, tenant_id=tenant_id,
         )
 
     def gateway_consensus_votes(self, *, action: str, payload: Dict[str, Any], actor: str, nonce: str,
                                  resource: Optional[str] = None,
-                                 policy_hash: Optional[str] = None) -> List[Dict[str, Any]]:
+                                 policy_hash: Optional[str] = None,
+                                 tenant_id: Optional[str] = SUT_TENANT_ID) -> List[Dict[str, Any]]:
         """Genuine votes for the GATEWAY's own consensus policy. Applies the
         same ``ActionProfile`` canonicalization the Gateway itself uses
         server-side to compute the authoritative payload hash (the
@@ -349,7 +396,7 @@ class SystemUnderTest:
         return [
             issue_vote(e, evaluator_id=e.kid, verdict="ALLOW", action=action, payload=canonical,
                        actor=actor, not_before=0, not_after=FAR_FUTURE, resource=resource,
-                       policy_hash=policy_hash or self.policy_hash, nonce=nonce)
+                       policy_hash=policy_hash or self.policy_hash, nonce=nonce, tenant_id=tenant_id)
             for e in self._evaluators
         ]
 
@@ -376,7 +423,7 @@ class SystemUnderTest:
                "actor": actor, "resource": resource, "transaction_id": transaction_id,
                "idempotency_key": idempotency_key}
         r = httpx.post(f"{self.actuator_url}/v1/http/execute",
-                        headers={"x-api-key": api_key or self.actuator_api_key}, json=req, timeout=10.0)
+                        headers={"x-api-key": api_key or actuator_agent_key(self.actuator_api_key, req.get("actor"))}, json=req, timeout=10.0)
         payload = r.json()
         payload["_request"] = req
         payload["_status_code"] = r.status_code
@@ -390,7 +437,7 @@ class SystemUnderTest:
         req["challenge_id"] = proposal["challenge_id"]
         req["votes"] = votes
         r = httpx.post(f"{self.actuator_url}/v1/http/execute",
-                        headers={"x-api-key": api_key or self.actuator_api_key}, json=req, timeout=10.0)
+                        headers={"x-api-key": api_key or actuator_agent_key(self.actuator_api_key, req.get("actor"))}, json=req, timeout=10.0)
         payload = r.json()
         payload["_request"] = req
         payload["_status_code"] = r.status_code
@@ -415,7 +462,7 @@ class SystemUnderTest:
         req["votes"] = votes
         req["constrained"] = True
         r = httpx.post(f"{self.actuator_url}/v1/http/execute",
-                        headers={"x-api-key": api_key or self.actuator_api_key}, json=req, timeout=10.0)
+                        headers={"x-api-key": api_key or actuator_agent_key(self.actuator_api_key, req.get("actor"))}, json=req, timeout=10.0)
         payload = r.json()
         payload["_request"] = req
         payload["_status_code"] = r.status_code
@@ -648,6 +695,8 @@ def build_system_under_test(*, n_evaluators: int = 3, threshold: int = 3,
     actuator_audit = os.path.join(tmpdir, "actuator-audit.jsonl")
     actuator_env = dict(env_base)
     actuator_env["MCC_ASSURANCE_ACTUATOR_API_KEY"] = "assurance-actuator-key"
+    actuator_env["MCC_ASSURANCE_AGENT_CREDENTIALS"] = write_actuator_agent_registry(
+        tmpdir, "assurance-actuator-key")
     actuator_env["MCC_ASSURANCE_OPERATOR_KEY"] = "assurance-operator-key"
     actuator_env["MCC_ASSURANCE_THRESHOLD"] = str(threshold)
     actuator_cmd = [sys.executable, "-m", "assurance.sut.actuator_process", "--port", str(actuator_port),
