@@ -62,7 +62,6 @@ KNOWN_EVIDENCE_SITES = {GOVERNANCE_SERVICE, COORDINATOR, GATE, PRE_EXECUTION_CON
 SCANNED_DIRS = [
     ROOT / "gateway",
     ROOT / "src" / "mcc_core",
-    ROOT / "interceptors",
     ROOT / "egress_proxy",
 ]
 SCANNED_FILES = [ROOT / "main.py"]
@@ -254,7 +253,6 @@ def test_no_new_issue_token_call_site_outside_governance_service():
         ROOT / "main.py",
         ROOT / "gateway" / "app.py",
         ROOT / "gateway" / "governance_api.py",
-        ROOT / "interceptors" / "egress_proxy.py",
         ROOT / "egress_proxy" / "executor.py",
         ROOT / "egress_proxy" / "app.py",
     ]

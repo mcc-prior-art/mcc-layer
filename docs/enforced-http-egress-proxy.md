@@ -149,6 +149,18 @@ the hash and is denied. A CONSTRAIN clamp rewrites a `body.<key>` value, yieldin
 a new hash that re-canonicalizes identically to the resubmitted clamped request
 (there is no stale body hash to diverge).
 
+The query is stored as decoded pairs. The executor percent-encodes them again
+when it rebuilds the URL, so an encoded `&`, `=` or `#` inside a value cannot
+become a separate parameter. The rebuilt URL must canonicalize back to the
+authorized action; otherwise the request is refused before any connection.
+
+**Query parameters are denied unless listed.** `MCC_EGRESS_ALLOWED_QUERY_PARAMS`
+is a comma-separated list of exact, case-sensitive parameter names. A request
+with any other parameter is `DENY` (`QUERY_NOT_ALLOWED`), with or without a
+mandate; it does not become an ESCALATE. Listing a name allows **any value** for
+it, and `MCC_EGRESS_MAX_AMOUNT` limits `body.amount` only. Do not list a
+parameter the upstream treats as an amount, a recipient or a command.
+
 -----
 
 ## SSRF model
@@ -175,6 +187,15 @@ DNS-rebinding window):
 -----
 
 ## Header & credential model
+
+- **caller identity (F1b):** `X-API-Key` must be a registered per-agent
+  credential of the proxy's tenant (`MCC_AGENT_CREDENTIALS_CONFIG`, hashes
+  only; `MCC_EGRESS_TENANT_ID`). The request's `actor` must equal that
+  principal (403 `AGENT_PRINCIPAL_MISMATCH`); the service key
+  (`MCC_EGRESS_API_KEY`) asserts no actor in strict mode (403
+  `AGENT_IDENTITY_REQUIRED`); an approval is executable only by the actor it
+  was requested for. Refused before any proposal, approval use, reservation,
+  audit record or outbound call. See `docs/AGENT_IDENTITY.md`, F1b;
 
 - hop-by-hop headers (`connection`, `keep-alive`, `te`, `trailer`,
   `transfer-encoding`, `upgrade`) and `host`/`content-length` are stripped;

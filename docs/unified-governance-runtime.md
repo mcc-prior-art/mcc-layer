@@ -24,7 +24,7 @@ The reference implementations live in:
 |---|---|---|
 | In-process governed client | `examples/governed_agent/mcc_client.py` (`GovernedMCCClient`) | embed the runtime in a process |
 | HTTP gateway | `gateway/app.py` + `gateway/governance_service.py` | the runtime as a network service |
-| Egress proxy (owns the outbound socket) | `interceptors/egress_proxy.py` | DENY means the connection never opens |
+| Egress proxy (owns the outbound socket) | `egress_proxy/` | DENY means the connection never opens |
 | Supported Python SDK (HTTP) | `pilot/client.py` (`MCCGatewayClient`) | typed client for the deployed gateway |
 | Reference integration (outbound HTTP) | `examples/pilot_reference_integration.py` | agent → MCC → real upstream |
 

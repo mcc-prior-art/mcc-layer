@@ -6,7 +6,7 @@
     The gate enforces.
     The audit chain records.
 
-This is the thin service an interceptor calls on the execution path:
+This is the thin decision service an enforcement point calls:
 
     POST /evaluate  {identity, action, context}
                  -> {decision, reason, signature, audit_id, ...}
@@ -18,7 +18,7 @@ log *before* any authority is released.
 
 Two modes:
 
-* ``inline``  — the interceptor enforces the verdict (DENY blocks).
+* ``inline``  — the enforcement point must enforce the verdict (DENY blocks).
 * ``observe`` — verdicts are computed and recorded but not enforced; the
                 response carries ``enforce=false`` so a drop-in can be run in
                 shadow before it is allowed to block real traffic.
@@ -35,6 +35,7 @@ means DENY. No verified decision token — no execution.
 from __future__ import annotations
 
 import hashlib
+import secrets
 import sys
 import time
 import uuid
@@ -60,6 +61,12 @@ from mcc_core import (  # noqa: E402
     canonical_bytes,
     hash_payload,
     sha256_hex,
+)
+
+from mcc_core.deployment_mode import (  # noqa: E402
+    is_enforcement_mode,
+    refuse_development_settings,
+    service_key_problems,
 )
 
 from .pilot_policy import PILOT_POLICY  # noqa: E402
@@ -109,6 +116,25 @@ class GatewaySettings(BaseSettings):
 
 
 settings = GatewaySettings()
+
+
+def enforcement_problems(cfg: GatewaySettings) -> List[str]:
+    """Development-grade settings an enforcement gateway must not run with."""
+    problems = service_key_problems(
+        api_key_name="MCC_GATEWAY_API_KEY", api_key=cfg.api_key,
+        operator_key_name="MCC_GATEWAY_OPERATOR_API_KEY", operator_key=cfg.operator_api_key)
+    if not cfg.signing_key_path.strip():
+        problems.append("MCC_GATEWAY_SIGNING_KEY_PATH is not set (ephemeral signing key)")
+    if cfg.mode.strip().lower() != "inline":
+        problems.append("MCC_GATEWAY_MODE is not 'inline' (verdicts would not be enforced)")
+    return problems
+
+
+# Evaluated once at startup, before any key is generated or route is mounted.
+# An unrecognized MCC_DEPLOYMENT_MODE raises here too.
+ENFORCEMENT = is_enforcement_mode()
+if ENFORCEMENT:
+    refuse_development_settings(enforcement_problems(settings))
 
 
 # ---------- Models ----------
@@ -174,9 +200,16 @@ class EvaluateResponse(BaseModel):
 # ---------- Auth ----------
 
 def get_caller(x_api_key: str = Header(...)) -> str:
-    if x_api_key != settings.api_key:
-        raise HTTPException(status_code=401, detail="INVALID_API_KEY")
-    return "pilot"
+    # The tenant's shared key, or (V05 part 2) a registered, active per-agent
+    # credential of this tenant -- so an agent needs only its own key. These
+    # routes are decision-only/read-only and grant no agent identity.
+    if secrets.compare_digest(x_api_key.encode(), settings.api_key.encode()):
+        return "pilot"
+    registry = getattr(globals().get("governance"), "agent_credentials", None)
+    if registry is not None and registry.resolve(
+            x_api_key, tenant_id=settings.tenant_id).agent is not None:
+        return "pilot"
+    raise HTTPException(status_code=401, detail="INVALID_API_KEY")
 
 
 # ---------- Gateway ----------
@@ -236,7 +269,9 @@ class Gateway:
 
     def evaluate(self, req: EvaluateRequest) -> EvaluateResponse:
         trace_id = self._trace(req.identity)
-        mode = (req.mode or settings.mode).lower()
+        # An enforcement deployment has no shadow mode: a request field must
+        # not be able to turn enforcement off.
+        mode = "inline" if ENFORCEMENT else (req.mode or settings.mode).lower()
         enforce = mode == "inline"
 
         # 1. The verdict follows from authority, not from a bare condition.
@@ -399,8 +434,42 @@ app = FastAPI(
 )
 
 
+@app.on_event("startup")
+async def _start_audit_integrity_monitor() -> None:
+    """P2-A3: arm the periodic background verification loop now that an
+    event loop actually exists (``build_governance_service()`` runs before
+    one does, so it can only run the synchronous startup pass -- see its
+    own docstring comment). A no-op when the feature is not configured."""
+    if governance.integrity_monitor is not None:
+        governance.integrity_monitor.start_periodic_verification()
+
+
+@app.on_event("shutdown")
+async def _stop_audit_integrity_monitor() -> None:
+    if governance.integrity_monitor is not None:
+        await governance.integrity_monitor.stop_periodic_verification()
+
+
+def get_evaluate_caller(x_api_key: str = Header(...)):
+    """F1: ``(tenant_id, agent)`` for /evaluate -- the AuthenticatedAgent of a
+    registered per-agent credential, or ``None`` for the shared tenant key."""
+    from .governance_api import evaluate_caller_dep
+    registry = getattr(globals().get("governance"), "agent_credentials", None)
+    return evaluate_caller_dep(settings.api_key, settings.tenant_id, registry)(x_api_key)
+
+
 @app.post("/evaluate", response_model=EvaluateResponse, response_model_exclude_none=False)
-def evaluate(req: EvaluateRequest, _caller: str = Depends(get_caller)) -> EvaluateResponse:
+def evaluate(req: EvaluateRequest, caller=Depends(get_evaluate_caller)) -> EvaluateResponse:
+    # F1: /evaluate signs a decision token for ``identity``/``actor_id`` and
+    # its verdict follows that identity's mandates. An agent credential may
+    # evaluate only as itself; in strict mode the shared tenant key may not
+    # evaluate as a registered agent. Refused before any audit record/token.
+    from .governance_api import enforce_evaluate_identity
+    gov = globals().get("governance")
+    enforce_evaluate_identity(
+        caller, identity=req.identity, actor_id=req.actor_id,
+        mode=getattr(gov, "agent_identity_mode", "strict"),
+        agent_credentials=getattr(gov, "agent_credentials", None))
     return gateway.evaluate(req)
 
 
@@ -509,7 +578,12 @@ proposal_service = MCCProposalService(
     profiles=gateway.profiles,
     durable_execution_state=governance.coordinator.idempotency,
 )
-mount_proposal_routes(app, proposal_service, tenants=tenants_from_env())
+# F1b: proposals are bound to the individually authenticated principal (the
+# SAME hash-only registry as the governance routes); MCC_PROPOSAL_TENANTS
+# shared tenant keys are honoured only in explicit legacy-shared-key mode.
+mount_proposal_routes(app, proposal_service, tenants=tenants_from_env(),
+                      agent_credentials=governance.agent_credentials,
+                      identity_mode=governance.agent_identity_mode)
 
 
 # ---------- Readiness ----------
@@ -615,6 +689,21 @@ async def ready(response: Response) -> Dict[str, Any]:
     if checkpoint_anchor_verification_required:
         checks["checkpoint_anchors"] = _checkpoint_anchors_ok(env)
 
+    # P2-A3: additive, operational-visibility only -- this does NOT replace
+    # the two mandatory enforcement boundaries (GovernanceService's
+    # issuance gate, EnforcementCoordinator's dispatch gate), which run on
+    # every governed call regardless of whether anything ever reads
+    # /ready. ``audit_integrity_state`` is reported whenever the monitor
+    # is configured at all; it is only in the REQUIRED set (and so able to
+    # flip readiness) when MCC_REQUIRE_AUDIT_INTEGRITY is set.
+    audit_integrity_required = env.get("MCC_REQUIRE_AUDIT_INTEGRITY", "").strip().lower() in (
+        "1", "true", "yes", "on")
+    if governance.integrity_monitor is not None:
+        state = await governance.integrity_monitor.current_state()
+        checks["audit_integrity_state"] = str(getattr(state, "value", state))
+        if audit_integrity_required:
+            checks["audit_integrity"] = checks["audit_integrity_state"] == "HEALTHY"
+
     redis_required = _redis_required(env)
     checks["redis_required"] = redis_required
     if redis_required:
@@ -622,7 +711,7 @@ async def ready(response: Response) -> Dict[str, Any]:
 
     required_flags = [v for k, v in checks.items()
                       if k in ("signing_key", "consensus_verifier", "challenge_service",
-                               "checkpoint_anchors", "redis")]
+                               "checkpoint_anchors", "redis", "audit_integrity")]
     ready_now = all(required_flags)
     if not ready_now:
         response.status_code = 503

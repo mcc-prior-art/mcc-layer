@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """End-to-end transaction-governance demo.
 
-Drives real traffic through the full stack — upstream + MCC gateway + MCC egress
-proxy running the EnforcementCoordinator — and proves, at the HTTP boundary:
+Drives real payments over HTTP through the MCC gateway (``POST
+/mandates/execute`` → EnforcementCoordinator → upstream) and proves:
 
 * a payment executes once and reaches the upstream;
 * a duplicate idempotency key never executes again;
-* four individually-valid payments cannot bypass the cumulative velocity ceiling.
+* individually valid payments cannot bypass the cumulative velocity ceiling.
 
 Run:  python examples/transaction_governance_demo.py   (exits non-zero on any miss)
 """
 
 from __future__ import annotations
 
+import json
 import os
+import secrets
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -27,27 +30,42 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from examples._demo_server import DemoServers, free_port  # noqa: E402
 
-os.environ["MCC_GATEWAY_MODE"] = "inline"
-os.environ["MCC_GATEWAY_AUDIT_LOG_PATH"] = os.path.join(
-    tempfile.mkdtemp(prefix="mcc-gov-gw-"), "audit.jsonl"
-)
+from mcc_core import SigningKey, issue_mandate  # noqa: E402
+from mcc_core.agent_identity import hash_agent_key  # noqa: E402
 
-import gateway.app as gw  # noqa: E402
-from gateway.pilot_policy import PILOT_VELOCITY  # noqa: E402
-from interceptors.egress_proxy import (  # noqa: E402
-    ActionMapper,
-    EgressGovernor,
-    Route,
-    build_coordinator,
-    build_decide_via_http,
-    build_gate_from_health,
-    build_proxy_app,
-)
+# Ephemeral ports (never hardcoded). The upstream port is resolved before the
+# gateway import below, because it is baked into MCC_UPSTREAM_BASE.
+GATEWAY_PORT, UPSTREAM_PORT = free_port(), free_port()
+NOT_BEFORE, NOT_AFTER = 1, 4_000_000_000
+AGENT, BENEFICIARY = "agent/payments-bot", "ben-1"
 
-# Ephemeral ports (never hardcoded): this demo and egress_proxy_demo.py both ran
-# on the same fixed 8001/8080/9009 and are launched back-to-back by the smoke
-# stress harness, which is exactly what caused the intermittent port-race flake.
-GATEWAY_PORT, PROXY_PORT, UPSTREAM_PORT = free_port(), free_port(), free_port()
+ISSUER = SigningKey.generate("iss-demo")
+PAYMENTS_BOT_KEY = secrets.token_urlsafe(24)      # payments-bot's OWN credential
+_dir = tempfile.mkdtemp(prefix="mcc-gov-")
+
+
+def _write(name: str, doc: dict) -> str:
+    path = os.path.join(_dir, name)
+    Path(path).write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
+os.environ.update({
+    "MCC_ENV": "pilot",
+    "MCC_GATEWAY_MODE": "inline",
+    "MCC_UPSTREAM_BASE": f"http://127.0.0.1:{UPSTREAM_PORT}",
+    "MCC_GATEWAY_API_KEY": "tenant-key",
+    "MCC_GATEWAY_OPERATOR_API_KEY": "op-key",
+    "MCC_GATEWAY_AUDIT_LOG_PATH": os.path.join(_dir, "audit.jsonl"),
+    "MCC_TRUST_CONFIG": _write("trust.json", {"issuers": [
+        {"issuer_id": "axlogiq-demo", "enabled": True,
+         "keys": [{"kid": ISSUER.kid, "public_key_b64": ISSUER.public_key_b64()}]}]}),
+    "MCC_AGENT_CREDENTIALS_CONFIG": _write("agents.json", {"agents": [
+        {"credential_id": "demo-payments-bot", "tenant_id": "pilot", "principal_id": AGENT,
+         "key_sha256": hash_agent_key(PAYMENTS_BOT_KEY), "status": "active"}]}),
+})
+
+import gateway.app as gw  # noqa: E402  (imports AFTER env is set)
 
 upstream = FastAPI()
 SEEN: list[dict] = []
@@ -60,7 +78,7 @@ async def echo(request: Request, path: str):
     except Exception:
         body = {}
     SEEN.append({"path": f"/{path}", "body": body})
-    return {"upstream_reached": True, "received": body}
+    return {"upstream_reached": True}
 
 
 def main() -> int:
@@ -70,66 +88,62 @@ def main() -> int:
     finally:
         # Deterministic teardown: stop + join every embedded server before the
         # interpreter exits, on success and on exception alike.
-        servers.stop_all()
+        try:
+            servers.stop_all()
+        finally:
+            shutil.rmtree(_dir, ignore_errors=True)
 
 
 def _run(servers: DemoServers) -> int:
-    # DemoServers.start() blocks until each server is ready (server.started); the
-    # gateway must be up before build_gate_from_health probes its /health.
+    # DemoServers.start() blocks until each server is ready (server.started).
     servers.start(upstream, UPSTREAM_PORT)
     servers.start(gw.app, GATEWAY_PORT)
 
-    gateway_url = f"http://127.0.0.1:{GATEWAY_PORT}"
-    gate = build_gate_from_health(gateway_url)
-    coordinator = build_coordinator(
-        gate,
-        velocity_config=PILOT_VELOCITY,
-        audit_path=os.path.join(tempfile.mkdtemp(prefix="mcc-gov-px-"), "audit.jsonl"),
-    )
-    governor = EgressGovernor(
-        mapper=ActionMapper([Route(action="send_payment", method="POST", host="*", path="*charge*")]),
-        decide=build_decide_via_http(gateway_url, "demo-key"),
-        gate=gate,
-    )
-    proxy = build_proxy_app(
-        governor, upstream_base=f"http://127.0.0.1:{UPSTREAM_PORT}", coordinator=coordinator
-    )
-    servers.start(proxy, PROXY_PORT)
+    mandate = issue_mandate(
+        ISSUER, issuer="axlogiq-demo", subject=AGENT, action_scope=["send_payment"],
+        resource_scope=[BENEFICIARY], constraints={"max_amount": 5000},
+        not_before=NOT_BEFORE, not_after=NOT_AFTER, tenant_id="pilot")
 
-    base = f"http://127.0.0.1:{PROXY_PORT}"
+    def pay(idem: str, amount: int) -> dict:
+        r = httpx.post(
+            f"http://127.0.0.1:{GATEWAY_PORT}/mandates/execute",
+            headers={"x-api-key": PAYMENTS_BOT_KEY},
+            json={"mandate": mandate, "actor": AGENT, "action": "send_payment",
+                  "resource": BENEFICIARY, "transaction_id": f"txn-{idem}", "idempotency_key": idem,
+                  "context": {"source": "acct-1", "beneficiary_id": BENEFICIARY,
+                              "amount": amount, "currency": "USD"}},
+            timeout=5.0)
+        r.raise_for_status()
+        return r.json()
 
-    def pay(idem, amount, beneficiary="ben-1"):
-        return httpx.post(
-            base + "/charge",
-            json={"source": "acct-1", "beneficiary_id": beneficiary,
-                  "amount": amount, "currency": "USD"},
-            headers={"X-MCC-Identity": "agent/payments-bot",
-                     "X-MCC-Idempotency-Key": idem,
-                     "X-MCC-Transaction-Id": f"txn-{idem}"},
-            timeout=5.0,
-        )
-
+    # label, idempotency key, must execute, why
     cases = [
-        ("op-1 $4000 (first payment)", lambda: pay("op-1", 4000), True, "executes"),
-        ("op-1 $4000 REPLAYED (same idempotency key)", lambda: pay("op-1", 4000), False, "idempotency dedup"),
-        ("op-2 $4000 (cumulative 8000)", lambda: pay("op-2", 4000), True, "within ceiling"),
-        ("op-3 $4000 (cumulative 12000 > 10000)", lambda: pay("op-3", 4000), False, "velocity ceiling"),
+        ("op-1 $4000 (first payment)", "op-1", True, "executes"),
+        ("op-1 $4000 REPLAYED (same idempotency key)", "op-1", False, "idempotency dedup"),
+        ("op-2 $4000 (cumulative 8000)", "op-2", True, "within ceiling"),
+        ("op-3 $4000 (cumulative 12000 > 10000)", "op-3", False, "velocity ceiling"),
     ]
+    # A blocked case must be blocked for ITS reason, not for an unrelated one.
+    expected_reason = {"idempotency dedup": "already executed", "velocity ceiling": "velocity"}
 
-    print("\n=== Transaction governance through MCC (gateway + coordinator proxy) ===\n")
+    print("\n=== Transaction governance through the MCC gateway ===\n")
     failures = []
-    for label, call, expect_exec, why in cases:
-        r = call()
-        reached = r.status_code == 200 and r.json().get("upstream_reached")
-        mark = "→ EXECUTED (upstream reached)" if reached else "✗ BLOCKED before upstream"
-        print(f"[{r.status_code}] {label}\n        {mark}  [{why}]")
-        if reached != expect_exec:
-            failures.append(f"{label}: expected {'exec' if expect_exec else 'block'}, got HTTP {r.status_code}")
+    for label, idem, expect_exec, why in cases:
+        before = len(SEEN)
+        out = pay(idem, 4000)
+        executed = out["status"] == "EXECUTED"
+        reached = len(SEEN) - before
+        mark = "→ EXECUTED (upstream reached)" if executed else "✗ BLOCKED before upstream"
+        print(f"[{out['status']}] {label}\n        {mark}  [{why}]  {out['reason']}")
+        if executed != expect_exec or reached != (1 if expect_exec else 0):
+            failures.append(f"{label}: status {out['status']}, upstream calls {reached}")
+        needle = expected_reason.get(why)
+        if needle and needle not in out["reason"].lower():
+            failures.append(f"{label}: blocked for another reason: {out['reason']}")
 
-    payments = [s for s in SEEN if "amount" in s["body"]]
-    print(f"\nUpstream actually executed {len(payments)} payment(s).")
-    if len(payments) != 2:
-        failures.append(f"expected exactly 2 executed payments at upstream, saw {len(payments)}")
+    print(f"\nUpstream actually executed {len(SEEN)} payment(s).")
+    if [s["body"].get("amount") for s in SEEN] != [4000, 4000]:
+        failures.append(f"expected exactly two $4000 payments at upstream, saw {SEEN}")
 
     if failures:
         print("\nGOVERNANCE SMOKE FAILED:")

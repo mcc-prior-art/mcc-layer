@@ -21,11 +21,18 @@ class EgressSettings(BaseSettings):
     mcc_env: str = "dev"                      # "pilot" tightens fail-closed startup
     api_key: str = "egress-demo-key"          # caller X-API-Key
     operator_api_key: str = ""                # X-Operator-Key; empty disables approvals
+    # F1b: the tenant this runtime serves; X-API-Key must be a registered
+    # per-agent credential of THIS tenant (MCC_AGENT_CREDENTIALS_CONFIG).
+    tenant_id: str = "governed-agent-demo"
 
     # Egress authority (the MCC policy the embedded runtime evaluates).
     egress_actor_mandate: str = "agent/egress"   # who holds the http.egress mandate
     allowed_hosts: str = ""                   # CSV; empty = none (deny-by-default)
     allowed_methods: str = "get,post,put,patch,delete"
+    # CSV of query parameter NAMES a request may carry (exact, case-sensitive).
+    # Empty = none: a request with any query parameter is denied. Listing a
+    # name allows any value for it; ``max_amount`` reads the JSON body only.
+    allowed_query_params: str = ""
     max_amount: Optional[int] = None          # CONSTRAIN cap on body.amount (if any)
 
     # Destination safety (SSRF). Loopback/private allowed ONLY by explicit config
@@ -75,3 +82,7 @@ class EgressSettings(BaseSettings):
 
     def allowed_methods_list(self) -> List[str]:
         return [m.upper() for m in _csv(self.allowed_methods)]
+
+    def allowed_query_params_list(self) -> List[str]:
+        # Not _csv(): parameter names are case-sensitive for the upstream.
+        return [v.strip() for v in self.allowed_query_params.split(",") if v.strip()]

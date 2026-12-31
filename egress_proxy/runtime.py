@@ -6,8 +6,8 @@ in-process governed client ``GovernedMCCClient`` (AuthorityModel + DecisionEngin
 ApprovalService + nonce/idempotency/velocity/approval/challenge registries). The
 proxy supplies only:
 
-* the **egress authority policy** (which is just an ``AuthorityModel`` config —
-  ``http.request`` requires the ``http.egress`` mandate; ALLOW within bounds,
+* the **egress authority policy** (which is just an ``AuthorityModel`` config
+  plus a list of permitted query parameter names — ``http.request`` requires the ``http.egress`` mandate; ALLOW within bounds,
   CONSTRAIN on a clampable breach, ESCALATE without a mandate, DENY otherwise);
 * the **governed executor** (the outbound HTTP call);
 * the **destination policy** (SSRF).
@@ -21,10 +21,11 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from mcc_core import (
     ActionPolicy,
+    AuthorityDecision,
     AuthorityModel,
     Mandate,
     MandateRegistry,
@@ -37,11 +38,54 @@ from mcc_core import (
     velocity_registry_from_env,
 )
 
+from mcc_core.deployment_mode import (
+    is_enforcement_mode,
+    refuse_development_settings,
+    service_key_problems,
+)
+
 from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole
 
 from .config import EgressSettings
 from .executor import HTTPEgressExecutor
 from .ssrf import DestinationPolicy, Resolver
+
+
+class EgressAuthorityModel(AuthorityModel):
+    """``AuthorityModel`` plus the one egress rule the constraint convention
+    cannot express: every query parameter NAME must be listed.
+
+    A bound such as ``max_body.amount`` says nothing about a second ``amount``
+    in the query string, and an upstream may read either. An unlisted name is
+    ``DENY`` for every identity, with or without a mandate, so it never reaches
+    an operator as an ESCALATE. This is a deployment rule, like the host list.
+    """
+
+    def __init__(self, *, allowed_query_params: List[str], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.allowed_query_params = frozenset(allowed_query_params)
+
+    def _query_allowed(self, query: Any) -> bool:
+        if query is None:
+            return True
+        # Anything but the canonical list of [name, value] pairs is refused.
+        return isinstance(query, (list, tuple)) and all(
+            isinstance(pair, (list, tuple)) and len(pair) == 2
+            and isinstance(pair[0], str) and pair[0] in self.allowed_query_params
+            for pair in query)
+
+    def evaluate(self, *, identity: str, action: str,
+                 context: Optional[Dict[str, Any]] = None,
+                 now: Optional[int] = None) -> AuthorityDecision:
+        if not self._query_allowed((context or {}).get("query")):
+            # The names are caller-controlled text: left out of the reason.
+            return AuthorityDecision(
+                verdict=Verdict.DENY,
+                reason="QUERY_NOT_ALLOWED: the request carries a query parameter that is not "
+                       "listed in MCC_EGRESS_ALLOWED_QUERY_PARAMS",
+                constraints={}, matched_action=action, authority_required="http.egress",
+                mandate_holder=None)
+        return super().evaluate(identity=identity, action=action, context=context, now=now)
 
 
 def build_egress_authority(settings: EgressSettings) -> AuthorityModel:
@@ -68,7 +112,9 @@ def build_egress_authority(settings: EgressSettings) -> AuthorityModel:
                      on_mandate=Verdict.ALLOW, on_violation=Verdict.CONSTRAIN,
                      without_mandate=Verdict.ESCALATE),
     ]
-    return AuthorityModel(registry=registry, policies=policies, default=Verdict.DENY)
+    return EgressAuthorityModel(
+        allowed_query_params=settings.allowed_query_params_list(),
+        registry=registry, policies=policies, default=Verdict.DENY)
 
 
 def build_destination_policy(settings: EgressSettings) -> DestinationPolicy:
@@ -124,6 +170,20 @@ def _build_credential_provider(settings: EgressSettings):
     return build_provider_from_config(provider, config)
 
 
+def enforcement_problems(settings: EgressSettings) -> List[str]:
+    """Development-grade settings an enforcement egress proxy must not run with."""
+    problems = service_key_problems(
+        api_key_name="MCC_EGRESS_API_KEY", api_key=settings.api_key,
+        operator_key_name="MCC_EGRESS_OPERATOR_API_KEY", operator_key=settings.operator_api_key)
+    if not settings.signing_key_path.strip():
+        problems.append("MCC_EGRESS_SIGNING_KEY_PATH is not set (ephemeral signing key)")
+    if settings.allow_http or not settings.require_https:
+        problems.append("plain HTTP is allowed (MCC_EGRESS_ALLOW_HTTP / MCC_EGRESS_REQUIRE_HTTPS)")
+    if settings.allow_loopback:
+        problems.append("MCC_EGRESS_ALLOW_LOOPBACK is on (test-only)")
+    return problems
+
+
 class EgressRuntime:
     """The embedded runtime + the egress-specific executor and policy."""
 
@@ -133,6 +193,8 @@ class EgressRuntime:
 
         self.settings = settings
         env = os.environ if env is None else env
+        if is_enforcement_mode(env):
+            refuse_development_settings(enforcement_problems(settings))
         self.executor = build_executor(settings, resolver=resolver)
 
         signing_key = (SigningKey.from_pem_file(settings.signing_key_path, settings.signing_key_id)
@@ -151,7 +213,11 @@ class EgressRuntime:
         # auto-approval (PROPOSAL != PERMISSION): None unless
         # MCC_EGRESS_AUTHORITY_POLICY_CONFIG is set. Fails closed at startup
         # (raises) if set but the file is missing/malformed.
-        from mcc_core import authority_policy_from_env
+        from mcc_core import (
+            approval_max_ttl_from_env,
+            approval_require_review_from_env,
+            authority_policy_from_env,
+        )
 
         authority_policy = authority_policy_from_env(
             env, var_name="MCC_EGRESS_AUTHORITY_POLICY_CONFIG")
@@ -174,6 +240,10 @@ class EgressRuntime:
             consensus_threshold=settings.consensus_threshold,
             trusted_evaluators=trusted_evaluators,
             authority_policy=authority_policy,
+            tenant_id=settings.tenant_id,
+            approval_max_ttl_seconds=approval_max_ttl_from_env(env),
+            approval_require_review=approval_require_review_from_env(
+                env, has_authority_policy=authority_policy is not None),
         )
         # The operator-approve/deny capability is a SEPARATE object from
         # ``self.client`` (the proposer-facing surface: evaluate/request_approval/
@@ -209,5 +279,6 @@ def _policy_hash(settings: EgressSettings) -> str:
         "actor": settings.egress_actor_mandate,
         "allowed_hosts": settings.allowed_hosts_list(),
         "allowed_methods": settings.allowed_methods_list(),
+        "allowed_query_params": sorted(settings.allowed_query_params_list()),
         "max_amount": settings.max_amount,
     }))

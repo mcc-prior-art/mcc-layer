@@ -63,9 +63,41 @@ upstream is never reached.
   enforced the same way on `/approvals/{id}/execute`.
 - **Legacy:** `MCC_MANDATE_TENANT_MODE=legacy-unscoped` (server-side only)
   accepts claimless mandates and provides no tenant isolation for them.
-- **Limit:** within one tenant, the agent API key authenticates the tenant, not
-  an individual agent. `actor` is still a caller-supplied value checked
-  against the mandate's `subject`.
+- **Per-agent identity (V05 part 2):** see *Agent identity* below. Within a
+  tenant, `actor` must equal the agent authenticated by its own credential,
+  and the signed `subject` must equal that agent.
+
+**Agent identity (V05 part 2 remediation; `docs/AGENT_IDENTITY.md`).**
+- **Identity routes:** `POST /mandates/execute`, `POST /approvals`,
+  `POST /approvals/{id}/execute`. `X-API-Key` must be a registered, active
+  per-agent credential of this tenant (`MCC_AGENT_CREDENTIALS_CONFIG`); it
+  resolves server-side to `(tenant_id, principal_id)`.
+- **Refusals before any token, reservation, approval consumption, audit
+  `pre_actuation` or upstream call:**
+  - unknown, missing or empty key → `401 INVALID_API_KEY`;
+  - revoked credential → `403 AGENT_CREDENTIAL_REVOKED`;
+  - another tenant's credential → `403 AGENT_CREDENTIAL_WRONG_TENANT`;
+  - the mount's shared tenant key → `403 AGENT_IDENTITY_REQUIRED`;
+  - `actor` ≠ authenticated principal → `BLOCKED AGENT_PRINCIPAL_MISMATCH`;
+  - signed `subject` ≠ authenticated principal → `BLOCKED SUBJECT_MISMATCH`
+    (or `AGENT_SUBJECT_MISMATCH`);
+  - `POST /approvals` for another actor → `403`, no record created.
+- **Consensus routes (F1)** — `/consensus/challenge`, `/consensus/verify`,
+  `/consensus/execute` — are identity routes with the same codes as above
+  (`actor` must be the authenticated principal). The challenge records the
+  tenant + principal; votes must carry the tenant. See
+  `docs/AGENT_IDENTITY.md`, "F1".
+- **`/evaluate` (F1):** an agent credential evaluates only as its own
+  principal (`403 AGENT_PRINCIPAL_MISMATCH`); the shared key may not evaluate
+  as a registered agent (`403 AGENT_IDENTITY_REQUIRED`, strict).
+- **Other agent routes** (`/mandates/verify`, `GET /approvals/{id}`,
+  `GET /verify`) accept the shared key or a registered credential; they
+  assert no agent identity.
+- **Legacy:** `MCC_AGENT_IDENTITY_MODE=legacy-shared-key` (server-side only)
+  accepts the shared key on identity routes with a caller-asserted `actor`.
+  It provides **no protection against within-tenant impersonation**.
+- **Limit:** a credential authenticates whoever presents it. Theft of an
+  agent's own key is not prevented (no proof of possession); rotate/revoke.
 
 **Action names (R4 remediation).** The shipped governed upstreams POST to
 `{base}/{action}`, so `action` must follow the action-name contract in
@@ -108,7 +140,8 @@ sent as `POST /admin/wipe`.
 |---|---|---|
 | `POST` | `/approvals` | agent — create a `PENDING` request |
 | `GET` | `/approvals/{id}` | agent — status (non-sensitive) |
-| `POST` | `/approvals/{id}/approve` | operator — mints the signed single-use mandate |
+| `GET` | `/approvals/{id}/review` | operator — the exact stored operation + `review_digest` (raw payload; never served to the agent key) |
+| `POST` | `/approvals/{id}/approve` | operator — mints the signed single-use mandate; body `{"review_digest": "…"}` |
 | `POST` | `/approvals/{id}/deny` | operator — terminal |
 | `POST` | `/approvals/{id}/invalidate` | operator |
 | `POST` | `/approvals/{id}/execute` | agent — consume single-use + execute |
@@ -122,8 +155,11 @@ Operator workflow:
    with **HTTP 422** `INVALID_CONSTRAINTS` and no request is created (R3).
    An `action` outside the action-name contract (see `POST /mandates/execute`)
    is rejected with **HTTP 422** `INVALID_ACTION_NAME`, again with no request
-   created (R4).
-2. An operator reviews and `approve`s (returns a scoped, signed, single-use
+   created (R4). A `ttl_seconds` above the server's ceiling
+   (`MCC_APPROVAL_MAX_TTL_SECONDS`, default 3600) is rejected with **HTTP 422**
+   `INVALID_TTL`. An omitted `policy_hash` is bound to the gateway's current one.
+2. An operator reads `GET /approvals/{id}/review` and `approve`s with its
+   `review_digest` (returns a scoped, signed, single-use
    approval mandate) or `deny`s (terminal). **Approval does not execute.**
 3. The agent calls `/approvals/{id}/execute` with the mandate; the coordinator
    consumes the approval single-use at actuation and executes.
