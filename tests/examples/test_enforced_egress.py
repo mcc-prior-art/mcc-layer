@@ -229,8 +229,38 @@ def test_redis_unavailable_fails_closed_zero_upstream():
 
 def test_encoded_separators_do_not_add_parameters_at_the_upstream():
     """The signed action has ONE query parameter; the upstream must receive one."""
-    hz = EgressHarness(require_consensus=False)
+    hz = EgressHarness(require_consensus=False, allowed_query_params="note")
     r = hz.post(method="POST", url=hz.url("/charge?note=1%26amount%3D1000000"), body={"amount": 1},
                 actor="agent/egress", transaction_id="tq", idempotency_key="iq").json()
     assert r["executed"] is True and r["upstream_status"] == 200
     assert json.loads(r["upstream_body"])["query"] == [["note", "1&amount=1000000"]]
+
+
+# ----------------------------- unlisted query parameters -----------------------------
+
+@pytest.mark.parametrize("actor", ["agent/egress", "agent/intern"])   # mandate holder / no mandate
+def test_unlisted_query_parameter_is_denied_and_sends_nothing(actor):
+    hz = EgressHarness(require_consensus=False, allowed_query_params="note")
+    r = hz.post(method="POST", url=hz.url("/charge?note=x&amount=1000000"), body={"amount": 1},
+                actor=actor, transaction_id="tu", idempotency_key="iu")
+    assert r.status_code == 403
+    assert r.json()["outcome"] == "DENY" and r.json()["error_code"] == "QUERY_NOT_ALLOWED"
+    assert "approval_request_id" not in r.json()              # never offered to an operator
+    assert hz.seen == [] and hz.executor.count() == 0
+    # The refusal reserved nothing: the same key works for the allowed request.
+    ok = hz.post(method="POST", url=hz.url("/charge?note=x"), body={"amount": 1},
+                 actor="agent/egress", transaction_id="tu", idempotency_key="iu").json()
+    assert ok["executed"] is True and hz.executor.count() == 1
+
+
+def test_consensus_cannot_authorize_an_unlisted_query_parameter(hz):
+    url = hz.url("/charge?amount=1000000")
+    fields = dict(method="POST", url=url, body={"amount": 1}, actor="agent/egress",
+                  transaction_id="tuc", idempotency_key="iuc")
+    r1 = _round1(hz, **fields)
+    action = hz.canonical(method="POST", url=url, body={"amount": 1})
+    votes = hz.votes(action, actor="agent/egress", nonce=r1["nonce"])
+    for extra in ({}, {"constrained": True}):
+        r2 = hz.post(**fields, **extra, challenge_id=r1["challenge_id"], votes=votes)
+        assert r2.status_code == 403 and not r2.json()["executed"]
+    assert hz.seen == [] and hz.executor.count() == 0
