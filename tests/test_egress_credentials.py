@@ -19,6 +19,7 @@ from egress_proxy.credentials import (
 )
 from egress_proxy.executor import HTTPEgressExecutor
 from egress_proxy.ssrf import DestinationPolicy
+from tests._egress_auth import signed
 from tests._tls_harness import host_resolver
 
 from examples._demo_server import free_port as _free_port
@@ -55,10 +56,10 @@ def _entry(value, *, header="authorization", hosts=(HOST,), methods=("GET",),
 
 
 def _executor(provider, *, env="dev", max_redirects=0):
-    return HTTPEgressExecutor(
+    return signed(HTTPEgressExecutor(
         policy=DestinationPolicy(allow_loopback=True, allowed_hosts=frozenset({HOST})),
         resolver=host_resolver({HOST: "127.0.0.1"}), require_https=False, allow_http=True,
-        credential_provider=provider, env_name=env, max_redirects=max_redirects)
+        credential_provider=provider, env_name=env, max_redirects=max_redirects))
 
 
 def _act(port, *, method="GET", credential_ref=None, **refs):

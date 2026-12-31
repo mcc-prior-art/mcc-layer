@@ -14,6 +14,7 @@ from egress_proxy.canonical_action import build_canonical_action
 from egress_proxy.executor import HTTPEgressExecutor, SchemeError
 from egress_proxy.secure_transport import PinnedBackend
 from egress_proxy.ssrf import DestinationPolicy, SSRFError
+from tests._egress_auth import signed
 from tests._tls_harness import (
     DAY, _now, host_resolver, make_ca, make_leaf, serve_https, write_ca_bundle,
     write_cert_and_key,
@@ -37,11 +38,11 @@ def _app():
 
 def _executor(ca_file, *, allowed_hosts=(HOST,), max_redirects=0, allow_http=False,
               resolver_map=None):
-    return HTTPEgressExecutor(
+    return signed(HTTPEgressExecutor(
         policy=DestinationPolicy(allow_loopback=True, allowed_hosts=frozenset(allowed_hosts)),
         resolver=host_resolver(resolver_map or {HOST: "127.0.0.1"}),
         tls_ca_file=ca_file, require_https=True, allow_http=allow_http,
-        max_redirects=max_redirects)
+        max_redirects=max_redirects))
 
 
 def _act(url, *, method="GET", body=None):
@@ -168,10 +169,10 @@ def test_peer_ip_mismatch_fails_closed():
 
 
 def test_mixed_public_and_loopback_dns_rejected():
-    ex = HTTPEgressExecutor(
+    ex = signed(HTTPEgressExecutor(
         policy=DestinationPolicy(allowed_hosts=frozenset({HOST})),  # loopback NOT allowed
         resolver=lambda h, p: [(2, "93.184.216.34"), (2, "127.0.0.1")],
-        tls_ca_file=None, require_https=True)
+        tls_ca_file=None, require_https=True))
     with pytest.raises(SSRFError):
         run(ex.execute("http.request", _act(f"https://{HOST}/x"), authorization=AUTH))
     assert ex.count() == 0

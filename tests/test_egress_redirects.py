@@ -15,6 +15,7 @@ from egress_proxy.secure_transport import (
     RedirectError, same_origin, strip_cross_origin_headers, validate_redirect,
 )
 from egress_proxy.ssrf import DestinationPolicy, SSRFError
+from tests._egress_auth import signed
 from tests._tls_harness import (
     host_resolver, make_ca, make_leaf, serve_https, write_ca_bundle, write_cert_and_key,
 )
@@ -117,8 +118,8 @@ def _serve(tmp_path: Path):
 
 
 def _executor(ca_file, *, max_redirects):
-    return HTTPEgressExecutor(policy=POL, resolver=RES, tls_ca_file=ca_file,
-                              require_https=True, max_redirects=max_redirects)
+    return signed(HTTPEgressExecutor(policy=POL, resolver=RES, tls_ca_file=ca_file,
+                              require_https=True, max_redirects=max_redirects))
 
 
 def _act(url):

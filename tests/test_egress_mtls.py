@@ -18,6 +18,7 @@ from egress_proxy.credentials import (
 )
 from egress_proxy.executor import HTTPEgressExecutor
 from egress_proxy.ssrf import DestinationPolicy
+from tests._egress_auth import signed
 from tests._tls_harness import (
     host_resolver, make_ca, make_leaf, serve_mtls, write_ca_bundle, write_cert_and_key,
 )
@@ -60,10 +61,10 @@ def _client_entry(cert_pem, key_pem):
 
 
 def _executor(ctx, *, provider=None, ca_file=None):
-    return HTTPEgressExecutor(
+    return signed(HTTPEgressExecutor(
         policy=DestinationPolicy(allow_loopback=True, allowed_hosts=frozenset({HOST})),
         resolver=host_resolver({HOST: "127.0.0.1"}), require_https=True,
-        tls_ca_file=ca_file or ctx["server_ca_file"], credential_provider=provider, env_name="dev")
+        tls_ca_file=ca_file or ctx["server_ca_file"], credential_provider=provider, env_name="dev"))
 
 
 def _act(port, *, client_identity_ref=None, **refs):
@@ -153,10 +154,10 @@ def test_mtls_still_enforces_ssrf(tmp_path):
     provider = InMemoryCredentialProvider(
         {"cid": _client_entry(ctx["client_cert_pem"], ctx["client_key_pem"])})
     # A loopback-denying policy still blocks even with a valid client identity.
-    ex = HTTPEgressExecutor(
+    ex = signed(HTTPEgressExecutor(
         policy=DestinationPolicy(allowed_hosts=frozenset({HOST})),  # loopback NOT allowed
         resolver=host_resolver({HOST: "127.0.0.1"}), require_https=True,
-        tls_ca_file=ctx["server_ca_file"], credential_provider=provider, env_name="dev")
+        tls_ca_file=ctx["server_ca_file"], credential_provider=provider, env_name="dev"))
     from egress_proxy.ssrf import SSRFError
     with pytest.raises(SSRFError):
         run(ex.execute("http.request", _act(ctx["port"], client_identity_ref="cid"),
