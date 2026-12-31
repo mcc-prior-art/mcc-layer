@@ -1,7 +1,7 @@
 // V05 (part 2): one agent process = one provisioned credential, and the
 // escalating agent (not the operator) executes its own approved operation.
 // Offline: no gateway is contacted (a recording fake client stands in).
-import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { type KeyObject, generateKeyPairSync, verify } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,11 +91,10 @@ describe("per-agent credential file (fail-closed)", () => {
 
 // ---- a signing credential ------------------------------------------------- //
 
-const ED25519 = { publicKeyEncoding: { type: "spki", format: "pem" } } as const;
-const PKCS8 = { privateKeyEncoding: { type: "pkcs8", format: "pem" } } as const;
-const PAIR = generateKeyPairSync("ed25519", { ...ED25519, ...PKCS8 });
+const pem = (key: KeyObject) => String(key.export({ type: "pkcs8", format: "pem" })).trim();
+const PAIR = generateKeyPairSync("ed25519");
 const { api_key: _bearer, ...IDENTITY_FIELDS } = CRED;
-const SIGNING = { ...IDENTITY_FIELDS, signing_key: PAIR.privateKey.trim() };
+const SIGNING = { ...IDENTITY_FIELDS, signing_key: pem(PAIR.privateKey) };
 const AUDIENCES = {
   MCC_AGENT_SIGNATURE_AUDIENCE: "gw",
   MCC_QUORUM_SIGNATURE_AUDIENCE: "quorum",
@@ -117,7 +116,7 @@ describe("a credential that signs requests", () => {
     expect(() => agentEnv(env)).toThrow(new RegExp(name));
   });
 
-  const x25519 = generateKeyPairSync("x25519", { ...ED25519, ...PKCS8 }).privateKey.trim();
+  const x25519 = pem(generateKeyPairSync("x25519").privateKey);
   it.each([
     ["a bearer key next to it", { ...SIGNING, api_key: "k" }],
     ["text that is not a key", { ...SIGNING, signing_key: "canary-secret" }],
@@ -140,8 +139,8 @@ describe("a credential that signs requests", () => {
     expect(text).toContain("a-1\\u00e9");
     expect(text).toMatch(/^\{"aud":"gw","body_sha256":"sha256:e3b0c442[0-9a-f]{56}","exp":\d+,/);
     const signed = text.replace(/,"sig":"[^"]+"/, "");
-    const key = createPublicKey(PAIR.publicKey);
-    expect(verify(null, Buffer.from(signed), key, Buffer.from(sig ?? "", "base64"))).toBe(true);
+    const proof = Buffer.from(sig ?? "", "base64");
+    expect(verify(null, Buffer.from(signed), PAIR.publicKey, proof)).toBe(true);
     expect(signer.sign("gw", "GET", url, "")).not.toBe(header);
   });
 
