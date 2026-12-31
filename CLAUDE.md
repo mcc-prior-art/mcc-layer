@@ -246,7 +246,7 @@ mcc-layer/
 ├── MCC-Core_Doctrine_Lines_v1_0_2026-06-02.md          ← doctrine (protected)
 ├── MCC-Core_Non-Post-Execution_Principle_2026-06-02.md ← doctrine (protected)
 ├── RUNTIME_DEPLOYMENT.md    ← production notes: signing key, env vars, fail-closed ops
-├── main.py                  ← runtime: OPA adapter + Ed25519 decision tokens; R2: _payment_amount_violation validates send_payment amounts BEFORE any policy engine (OPA or local fallback); OPA adapter treats unserializable input as DENY; the /evaluate idempotency cache is keyed by (tenant, principal, key) and bound to a digest of action+resource+args -- same key, different operation = audited DENY (IDEMPOTENCY_KEY_CONFLICT), never the cached token
+├── main.py                  ← runtime: OPA adapter + Ed25519 decision tokens; does not start without MCC_SIGNING_KEY_PATH (dev opt-in MCC_ALLOW_EPHEMERAL_SIGNING_KEY) nor with a policy file other than MCC_POLICY_EXPECTED_HASH; R2: _payment_amount_violation validates send_payment amounts BEFORE any policy engine (OPA or local fallback); OPA adapter treats unserializable input as DENY; the /evaluate idempotency cache is keyed by (tenant, principal, key) and bound to a digest of action+resource+args -- same key, different operation = audited DENY (IDEMPOTENCY_KEY_CONFLICT), never the cached token
 ├── mcc.yaml                 ← declarative policy reference (thresholds = rego canon)
 ├── policies.yaml            ← declarative policy reference (thresholds = rego canon)
 ├── requirements.txt         ← runtime deps (incl. cryptography for Ed25519)

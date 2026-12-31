@@ -57,6 +57,7 @@ from mcc_core import (
     InMemoryNonceRegistry,
     InMemoryVelocityRegistry,
     PolicyBundle,
+    PolicyBundleError,
     ProfileRegistry,
     RUNTIME_VERSION,
     RedisChallengeRegistry,
@@ -84,6 +85,9 @@ class Settings(BaseSettings):
 
     signing_key_path: str = ""
     signing_key_id: str = "mcc-core-dev-key-1"
+    # Development only: sign with a key generated at startup. Its tokens cannot
+    # be verified after a restart, nor by any gate that did not learn the key.
+    allow_ephemeral_signing_key: bool = False
     token_issuer: str = "mcc/core"
     token_audience: str = "execution-gate-1"
     token_ttl_seconds: int = 60
@@ -91,6 +95,8 @@ class Settings(BaseSettings):
     audit_log_path: str = "audit.jsonl"
     policy_bundle_path: str = "policies/mcc.rego"
     policy_id: str = "mcc.rego/v1"
+    # "sha256:..." of the approved policy file. Another file refuses startup.
+    policy_expected_hash: str = ""
 
     api_key: str = "demo-key"
 
@@ -133,6 +139,8 @@ def enforcement_problems(cfg: Settings) -> List[str]:
     problems = service_key_problems(api_key_name="MCC_API_KEY", api_key=cfg.api_key)
     if not cfg.signing_key_path.strip():
         problems.append("MCC_SIGNING_KEY_PATH is not set (ephemeral signing key)")
+    if not cfg.policy_expected_hash.strip():
+        problems.append("MCC_POLICY_EXPECTED_HASH is not set (any policy file is accepted)")
     if not cfg.use_opa:
         problems.append("MCC_USE_OPA=false selects the non-production local fallback policy")
     if cfg.consensus_trust_config.strip() and cfg.governance_backend.strip().lower() != "redis":
@@ -723,11 +731,14 @@ class MCC:
             self.signing_key = SigningKey.from_pem_file(
                 settings.signing_key_path, settings.signing_key_id
             )
-        else:
+        elif settings.allow_ephemeral_signing_key:
             self.signing_key = SigningKey.generate(settings.signing_key_id)
-            logger.warning(
-                "MCC_SIGNING_KEY_PATH not set; using ephemeral Ed25519 dev key "
-                "(not a production posture)"
+            logger.warning("using an ephemeral Ed25519 dev key (not a production posture)")
+        else:
+            raise RuntimeError(
+                "MCC_SIGNING_KEY_PATH is not set. Create a key with "
+                "scripts/generate_signing_key.py, or for local development set "
+                "MCC_ALLOW_EPHEMERAL_SIGNING_KEY=true"
             )
 
         self.audit = AuditLog(settings.audit_log_path)
@@ -736,7 +747,8 @@ class MCC:
         self.engine: Optional[DecisionEngine] = None
         try:
             self.policy_bundle: Optional[PolicyBundle] = PolicyBundle.from_file(
-                settings.policy_bundle_path, settings.policy_id
+                settings.policy_bundle_path, settings.policy_id,
+                expected_hash=settings.policy_expected_hash.strip() or None,
             )
             self.engine = DecisionEngine(
                 signing_key=self.signing_key,
@@ -746,6 +758,8 @@ class MCC:
                 policy_hash=self.policy_bundle.policy_hash,
                 token_ttl_seconds=settings.token_ttl_seconds,
             )
+        except PolicyBundleError:
+            raise                              # not the approved policy: do not start
         except Exception:
             self.policy_bundle = None
             logger.warning(

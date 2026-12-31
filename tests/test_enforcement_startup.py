@@ -16,7 +16,13 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 
-from mcc_core import AuditLog, DecisionEngine, EnforcementConfigError, SigningKey
+from mcc_core import (
+    AuditLog,
+    DecisionEngine,
+    EnforcementConfigError,
+    PolicyBundle,
+    SigningKey,
+)
 from mcc_core.deployment_mode import (
     PUBLISHED_API_KEYS,
     api_key_problem,
@@ -27,6 +33,7 @@ from mcc_core.deployment_mode import (
 ROOT = Path(__file__).resolve().parents[1]
 AGENT_KEY = "a-long-enough-agent-key-0001"
 OPERATOR_KEY = "a-long-enough-operator-key-01"
+POLICY_FILE_HASH = PolicyBundle.from_file(str(ROOT / "policies" / "mcc.rego")).policy_hash
 
 
 @pytest.fixture(scope="module")
@@ -111,7 +118,7 @@ def _gateway_env(pem, **over):
 
 def _main_env(pem, **over):
     return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_API_KEY": AGENT_KEY,
-            "MCC_SIGNING_KEY_PATH": pem, **over}
+            "MCC_SIGNING_KEY_PATH": pem, "MCC_POLICY_EXPECTED_HASH": POLICY_FILE_HASH, **over}
 
 
 def _egress_env(pem, **over):
@@ -153,7 +160,7 @@ def test_a_production_configuration_starts(module, env, pem, tmp_path):
 
 @pytest.mark.parametrize("module", ["gateway.app", "main", "egress_proxy.app"])
 def test_reference_mode_still_starts_on_defaults(module, tmp_path):
-    r = _start(module, tmp_path)
+    r = _start(module, tmp_path, **DEV_KEY)
     assert "STARTED" in r.stdout, r.stderr[-2000:]
 
 
@@ -178,6 +185,9 @@ def test_unknown_deployment_mode_refuses_startup(module, tmp_path):
      "MCC_REQUIRE_AUDIT_INTEGRITY"),
     ("main", _main_env, {"MCC_API_KEY": "demo-key"}, "MCC_API_KEY"),
     ("main", _main_env, {"MCC_SIGNING_KEY_PATH": ""}, "MCC_SIGNING_KEY_PATH"),
+    ("main", _main_env, {"MCC_SIGNING_KEY_PATH": "", "MCC_ALLOW_EPHEMERAL_SIGNING_KEY": "true"},
+     "MCC_SIGNING_KEY_PATH"),
+    ("main", _main_env, {"MCC_POLICY_EXPECTED_HASH": ""}, "MCC_POLICY_EXPECTED_HASH"),
     ("main", _main_env, {"MCC_USE_OPA": "false"}, "MCC_USE_OPA"),
     ("main", _main_env, {"MCC_CONSENSUS_TRUST_CONFIG": "/x.json"}, "MCC_GOVERNANCE_BACKEND"),
     ("egress_proxy.app", _egress_env, {"MCC_EGRESS_API_KEY": "egress-demo-key"},
@@ -239,6 +249,36 @@ def test_reference_mode_keeps_audit_integrity_optional(tmp_path):
     assert r.returncode != 0 and "did not report HEALTHY" in r.stderr
 
 
+# ---- main.py signs with a configured key and an approved policy, in any mode ----
+
+DEV_KEY = {"MCC_ALLOW_EPHEMERAL_SIGNING_KEY": "true"}
+
+
+def test_main_does_not_invent_a_signing_key(pem, tmp_path):
+    """Before: started with a warning and signed with a throwaway key."""
+    r = _start("main", tmp_path)
+    assert r.returncode != 0 and "STARTED" not in r.stdout
+    assert "MCC_SIGNING_KEY_PATH is not set" in r.stderr
+    assert "STARTED" in _start("main", tmp_path, MCC_SIGNING_KEY_PATH=pem).stdout
+
+
+def test_a_configured_key_that_cannot_be_read_is_not_replaced(tmp_path):
+    r = _start("main", tmp_path, MCC_SIGNING_KEY_PATH=str(tmp_path / "missing.pem"), **DEV_KEY)
+    assert r.returncode != 0 and "STARTED" not in r.stdout
+
+
+def test_main_refuses_a_policy_file_other_than_the_approved_one(pem, tmp_path):
+    """Before: a swapped file was hashed and its hash signed into every token."""
+    swapped = tmp_path / "mcc.rego"
+    swapped.write_text((ROOT / "policies" / "mcc.rego").read_text() + "\n# changed\n")
+    env = _main_env(pem, MCC_POLICY_BUNDLE_PATH=str(swapped))
+    for mode in ("enforcement", "reference"):
+        r = _start("main", tmp_path, **{**env, "MCC_DEPLOYMENT_MODE": mode})
+        assert r.returncode != 0 and "PolicyBundleError" in r.stderr, mode
+    changed = PolicyBundle.from_file(str(swapped)).policy_hash
+    assert "STARTED" in _start("main", tmp_path, **{**env, "MCC_POLICY_EXPECTED_HASH": changed}).stdout
+
+
 # ---- legacy isolation modes ----
 
 IDENTITY_LEGACY = {"MCC_AGENT_IDENTITY_MODE": "legacy-shared-key"}
@@ -259,7 +299,7 @@ def test_legacy_isolation_modes_refuse_enforcement_startup(module, env, legacy, 
 
 @pytest.mark.parametrize("module", ["gateway.app", "main", "egress_proxy.app"])
 def test_legacy_isolation_modes_still_work_in_reference_mode(module, tmp_path):
-    r = _start(module, tmp_path, **IDENTITY_LEGACY, **TENANT_LEGACY)
+    r = _start(module, tmp_path, **DEV_KEY, **IDENTITY_LEGACY, **TENANT_LEGACY)
     assert "STARTED" in r.stdout, r.stderr[-2000:]
 
 
