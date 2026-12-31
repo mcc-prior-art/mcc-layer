@@ -162,7 +162,14 @@ vote on, passes it on byte for byte, and cannot use it again or anywhere else.
 | Agent setting | Meaning |
 |---|---|
 | `MCC_AGENT_SIGNATURE_AUDIENCE` | The gateway's audience. |
-| `MCC_QUORUM_SIGNATURE_AUDIENCE` | The quorum's own `MCC_AGENT_SIGNATURE_AUDIENCE`. |
+| `MCC_QUORUM_URL`, `MCC_QUORUM_SIGNATURE_AUDIENCE` | The evaluators and each one's own `MCC_AGENT_SIGNATURE_AUDIENCE`, separated by commas, in the same order. |
+
+**One key per evaluator.** The composes run three evaluators in three containers.
+Each has only its own key; the gateway has the public halves. The agent asks each
+of them with a request of its own. Before, one container held all evaluator keys,
+and the gateway, which counts the votes, could read them as well. The evaluators
+run the same code and take the verdict from the same gateway: this protects the
+keys from each other, it does not add independent judgement.
 
 An existing pilot moves over on the next `make pilot-up`: the provisioner
 replaces each bearer credential with a signing one, and the old key stops

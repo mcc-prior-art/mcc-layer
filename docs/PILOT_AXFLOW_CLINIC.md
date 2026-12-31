@@ -62,7 +62,7 @@ flowchart TD
       CL["clinic-service<br/>mock clinic; returns bound receipt"]
     end
     GW["mcc-gateway<br/>policy • authority • decision tokens •<br/>execution gate • governed executor •<br/>audit chain (SOLE AUTHORITY)"]
-    Q["evaluator-quorum<br/>independent N-of-M votes"]
+    Q["evaluator-1..3<br/>independent N-of-M votes"]
 
     A -->|"MCC SDK: propose / evaluate / execute"| GW
     A -.->|"consensus votes for ALLOW/CONSTRAIN"| Q
@@ -79,7 +79,7 @@ flowchart TD
     Q --- gov
 ```
 
-`mcc-gateway` and `evaluator-quorum` are the only services on both networks. The
+`mcc-gateway` and the evaluators are the only services on both networks. The
 **clinic service is not on `agent_edge`**, so the agent has no network route to it
 — only the governed executor (inside the gateway) can reach it.
 
@@ -99,7 +99,7 @@ flowchart TD
 |--------------------|----------------|------------------------|
 | `clinic-agent`     | AXFlow: patient-request classification, tool selection, structured clinic proposals | **No.** No operator key, no clinic route. |
 | `mcc-gateway`      | Policy, authority, decision tokens, approval, constraints, execution gate, governed executor, receipt verification, `EXECUTED`, audit chain | **Yes — sole authority.** |
-| `evaluator-quorum` | Independent N-of-M evaluator votes (holds evaluator keys) | Signs votes only; the gate still verifies. |
+| `evaluator-1`, `evaluator-2`, `evaluator-3` | N-of-M evaluator votes; each holds one key in its own volume | Signs votes only; the gate still verifies. |
 | `clinic-service`   | Mock external clinic; records the action and returns a receipt bound to the payload + correlation id | Executes the effect only when the governed executor calls it. |
 | `redis`            | Fail-closed shared state (nonce / idempotency / velocity / approval / challenge) | — |
 
@@ -199,8 +199,8 @@ rejected, and the state files are consumed.
 
 ## Trust boundaries & no-bypass
 
-- **`agent_edge`**: `clinic-agent`, `mcc-gateway`, `evaluator-quorum`.
-- **`gov_internal`**: `mcc-gateway`, `evaluator-quorum`, `redis`, `clinic-service`.
+- **`agent_edge`**: `clinic-agent`, `mcc-gateway`, `evaluator-1..3`.
+- **`gov_internal`**: `mcc-gateway`, `evaluator-1..3`, `redis`, `clinic-service`.
 
 The agent shares **no network** with `clinic-service`, holds **no operator key**,
 and is never given the clinic-service endpoint. The only permitted path to the
@@ -290,8 +290,8 @@ test; the full repository suite (including PR #35 → #37) continues to pass.
   (they are DENIED). Nothing here diagnoses, treats, prescribes, or advises.
 - The `clinic-service` is a **mock** that records actions and returns bound
   receipts; it performs no real clinical or financial operation.
-- The evaluator quorum is a single deployable service holding the evaluator keys (a
-  stand-in for an independent evaluator fleet).
+- The three evaluators hold one key each, but run the same code and take the verdict
+  from the same gateway: a stand-in for an independent evaluator fleet.
 - Docker networks provide the pilot's isolation; production isolation additionally
   requires network policies, service identity, and workload isolation.
 - API keys are shared-secret headers for the pilot; production would use per-caller

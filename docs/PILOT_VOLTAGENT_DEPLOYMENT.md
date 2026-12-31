@@ -53,7 +53,7 @@ flowchart TD
       EXT["external-service<br/>returns bound receipt"]
     end
     GW["mcc-gateway<br/>policy • authority • decision tokens •<br/>execution gate • governed executor •<br/>audit chain (SOLE AUTHORITY)"]
-    Q["evaluator-quorum<br/>independent N-of-M votes"]
+    Q["evaluator-1..3<br/>independent N-of-M votes"]
 
     VA -->|"MCC SDK: propose / evaluate / execute"| GW
     VA -.->|"consensus votes for ALLOW/CONSTRAIN"| Q
@@ -70,7 +70,7 @@ flowchart TD
     Q --- gov
 ```
 
-`mcc-gateway` and `evaluator-quorum` are the only services on both networks. The
+`mcc-gateway` and the evaluators are the only services on both networks. The
 **external service is not on `agent_edge`**, so the agent has no network route to
 it — only the governed executor (inside the gateway) can reach it.
 
@@ -93,14 +93,14 @@ it — only the governed executor (inside the gateway) can reach it.
 | `voltagent-agent-unknown` | The same agent code as principal **agent/unknown** (the ESCALATE scenario); executes its own approved operation | **No.** Holds only its own credential, in its own container. |
 | `agent-credentials-init` | One-shot trusted provisioner: one credential per agent into that agent's own volume; registry of public keys for the gateway and quorum | Provisioning only; no network. |
 | `mcc-gateway`      | Policy, authority, decision tokens, approval, constraints, execution gate, governed executor, receipt verification, `EXECUTED`, audit chain | **Yes — sole authority.** |
-| `evaluator-quorum` | Independent N-of-M evaluator votes (holds evaluator keys) | Signs votes only; the gate still verifies. |
+| `evaluator-1`, `evaluator-2`, `evaluator-3` | N-of-M evaluator votes; each holds one key in its own volume | Signs votes only; the gate still verifies. |
 | `external-service` | Controlled external pilot service; returns a receipt bound to the payload + correlation id | Executes the effect only when the governed executor calls it. |
 | `pilot-operator`   | Approves one pending escalation with a signed request, then exits (`make pilot-approve`) | **No.** Holds only the operator's signing key; it cannot execute. |
 | `redis`            | Fail-closed shared state (nonce / idempotency / velocity / approval / challenge) | — |
 
 ## Trust boundaries & network isolation
 
-- **`agent_edge`**: `voltagent-agent`, `voltagent-agent-unknown`, `mcc-gateway`, `evaluator-quorum`.
+- **`agent_edge`**: `voltagent-agent`, `voltagent-agent-unknown`, `mcc-gateway`, `evaluator-1..3`.
 
 **Per-agent credentials (V05 part 2, `docs/AGENT_IDENTITY.md`).** Each agent
 principal runs in its **own** container and receives **only its own**
@@ -116,7 +116,7 @@ key, the tenant's shared key (`MCC_GATEWAY_API_KEY`) or the operator key, and
 `make pilot-rotate-agent PRINCIPAL=agent/...`. Verified in real containers by
 `tests/container/test_agent_credential_isolation.py` (CI:
 `agent-credential-isolation`).
-- **`gov_internal`**: `mcc-gateway`, `evaluator-quorum`, `redis`, `external-service`.
+- **`gov_internal`**: `mcc-gateway`, `evaluator-1..3`, `redis`, `external-service`.
 
 The agent shares **no network** with `external-service`. The only permitted path
 to the external service is `mcc-gateway` (the governed executor), which requires a
@@ -182,7 +182,7 @@ make pilot-ready   # wait until the gateway + quorum report READY
 
 Readiness is not mere reachability: `mcc-gateway`'s `/ready` verifies the signing
 key is loaded, the consensus trust is configured, and Redis is reachable (503
-otherwise); `evaluator-quorum`'s `/ready` verifies the gateway is reachable; the
+otherwise); each evaluator's `/ready` verifies the gateway is reachable; the
 agent container waits for both before it will submit anything.
 
 ## Demonstration scenarios
@@ -290,9 +290,8 @@ verifiable; the audit trail is independently checkable.
 
 ## Security limitations
 
-- The evaluator quorum is a single deployable service holding the evaluator keys
-  (a stand-in for an independent evaluator fleet); it re-evaluates against the
-  gateway and only votes for executable decisions.
+- The three evaluators hold one key each, but run the same code and take the verdict
+  from the same gateway: a stand-in for an independent evaluator fleet.
 - Docker networks provide the pilot's isolation. Production isolation additionally
   requires network policies, service identity, and workload isolation.
 - API keys are shared-secret headers for the pilot; a production deployment would

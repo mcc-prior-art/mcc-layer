@@ -62,13 +62,16 @@ class Stack:
     def __init__(self):
         self.harness = NotifyPilotHarness(signers=KEYS.items())
         self.gateway = self.harness.base_url
-        self.app = build_quorum_app(self.harness.evaluators, QuorumSettings({
-            "MCC_QUORUM_GATEWAY_URL": self.gateway, "MCC_GATEWAY_API_KEY": API_KEY,
-            "MCC_GATEWAY_TENANT_ID": TENANT_ID, "MCC_AGENT_SIGNATURE_AUDIENCE": QUORUM,
-            "MCC_AGENT_CREDENTIALS_CONFIG": self.harness.agent_registry_path}))
+        self.app = build_quorum_app(self.harness.evaluators, self.settings(QUORUM))
         port = free_port()
         self.quorum, self.server = f"http://127.0.0.1:{port}", DemoServer(self.app, port)
         self.server.start()
+
+    def settings(self, audience):
+        return QuorumSettings({
+            "MCC_QUORUM_GATEWAY_URL": self.gateway, "MCC_GATEWAY_API_KEY": API_KEY,
+            "MCC_GATEWAY_TENANT_ID": TENANT_ID, "MCC_AGENT_SIGNATURE_AUDIENCE": audience,
+            "MCC_AGENT_CREDENTIALS_CONFIG": self.harness.agent_registry_path})
 
     def ask_gateway(self, agent, path, body):
         return httpx.post(self.gateway + path, timeout=15, **signed(agent, GATEWAY, path, body))
@@ -103,6 +106,40 @@ def test_a_signing_agent_executes_through_the_quorum(stack, priority, executed):
     assert out["status"] == "EXECUTED", out
     receipts = recorded_receipts()[before:]
     assert [r["payload"]["priority"] for r in receipts] == [executed]
+
+
+def test_three_separate_evaluators_make_a_quorum_and_two_do_not(stack):
+    """One key per service, as in the composes."""
+    servers, urls = [], []
+    for n, key in enumerate(stack.harness.evaluators, 1):
+        port = free_port()
+        servers.append(DemoServer(build_quorum_app([key], stack.settings(f"evaluator-{n}")), port))
+        servers[-1].start()
+        urls.append(f"http://127.0.0.1:{port}/vote")
+
+    def ask(url, ctx, nonce, audience):
+        return httpx.post(url, timeout=15, **signed(A, audience, "/vote", vote(A, ctx, nonce=nonce)))
+    try:
+        for enough in (False, True):
+            ctx = context(f"c-separate-{enough}")
+            operation = {"actor": A, "action": "send_notification", "resource": "crm", "context": ctx}
+            challenge = stack.ask_gateway(A, "/consensus/challenge", operation).json()
+            votes = []
+            for n, url in enumerate(urls[:3 if enough else 2], 1):
+                r = ask(url, ctx, challenge["nonce"], f"evaluator-{n}")
+                assert r.status_code == 200 and len(r.json()["votes"]) == 1, r.text
+                votes += r.json()["votes"]
+            if not enough:
+                votes.append(votes[0])                       # one evaluator does not count twice
+            out = stack.ask_gateway(A, "/consensus/execute", {
+                **operation, "votes": votes, "nonce": challenge["nonce"],
+                "challenge_id": challenge["challenge_id"], "idempotency_key": ctx["correlation_id"]}).json()
+            assert out["status"] == ("EXECUTED" if enough else "BLOCKED"), out
+        r = ask(urls[1], context(), "n", "evaluator-1")
+        assert r.status_code == 401 and r.json()["detail"] == "AGENT_SIGNATURE_WRONG_AUDIENCE"
+    finally:
+        for server in servers:
+            server.stop()
 
 
 def test_the_quorum_can_use_the_agents_question_once_and_for_nothing_else(stack):
