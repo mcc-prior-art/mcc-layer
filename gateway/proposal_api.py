@@ -123,7 +123,8 @@ def get_tenant_dependency(tenants: Dict[str, str]):
 def get_principal_dependency(tenants: Optional[Dict[str, str]] = None, agent_credentials: Any = None,
                              identity_mode: Optional[str] = None):
     """F1b: authentication for the proposal + execution routes. Returns
-    ``(tenant_id, principal_id)`` resolved SERVER-SIDE from ``X-Api-Key``:
+    ``(tenant_id, principal_id)`` resolved SERVER-SIDE from ``X-Api-Key``
+    or a verified request signature:
 
     * a registered, active per-agent credential (``agent_credentials``,
       the hash-only registry; multi-tenant -- the credential names its own
@@ -138,19 +139,18 @@ def get_principal_dependency(tenants: Optional[Dict[str, str]] = None, agent_cre
     ``actor`` and execute/read ANY of the tenant's operations by id
     (reproduced on 0315574: agent B executed agent A's operation)."""
     from mcc_core.agent_identity import AGENT_IDENTITY_LEGACY, agent_identity_mode_from_env
+    from mcc_core.agent_signature import resolve_caller
     mode = identity_mode or agent_identity_mode_from_env(os.environ)
     tenants = dict(tenants or {})
 
-    def get_principal(x_api_key: Optional[str] = Header(default=None)):
-        if not x_api_key:
-            raise HTTPException(status_code=401, detail="INVALID_API_KEY")
+    def get_principal(request: Request, x_api_key: Optional[str] = Header(default=None)):
         if agent_credentials is not None:
-            res = agent_credentials.authenticate(x_api_key)
+            res = resolve_caller(agent_credentials, request.scope, x_api_key)
             if res.agent is not None:
                 return res.agent.tenant_id, res.agent.principal_id
             if res.error == "AGENT_CREDENTIAL_REVOKED":
                 raise HTTPException(status_code=403, detail=res.error)
-        tenant = tenants.get(x_api_key)
+        tenant = tenants.get(x_api_key) if x_api_key else None
         if tenant:
             if mode == AGENT_IDENTITY_LEGACY:
                 return tenant, None
@@ -175,6 +175,8 @@ def mount_proposal_routes(
     that principal, and only that principal can read its status. ``tenants``
     (shared tenant keys) is honoured only in explicit legacy mode."""
 
+    from mcc_core.agent_signature import install_agent_auth
+    install_agent_auth(app, agent_credentials)
     get_principal = get_principal_dependency(tenants, agent_credentials, identity_mode)
 
     @app.post("/v1/proposals")

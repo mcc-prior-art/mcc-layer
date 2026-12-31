@@ -126,6 +126,14 @@ sent as `POST /admin/wipe`.
 ### `GET /mandates/{mandate_id}/revocation` (agent)
 → `{ "mandate_id": "mdt-…", "status": "ACTIVE" | "REVOKED" | "UNAVAILABLE" }`
 
+### `POST /agents/credentials/{credential_id}/revoke` (operator)
+
+Refuses the agent credential from the next request on, on every service sharing
+the revocation list. → `{ "ok": true, "shared": true, "audited": true }`.
+`shared: false` means the in-memory backend: only this process knows. Unknown id →
+404; list not writable → 503 and nothing was revoked. See `docs/AGENT_IDENTITY.md`,
+"Revoking without a restart".
+
 ### `POST /mandates/{mandate_id}/revoke` (operator)
 → `{ "ok": true }`
 

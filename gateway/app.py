@@ -43,7 +43,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -68,6 +68,8 @@ from mcc_core.deployment_mode import (  # noqa: E402
     refuse_development_settings,
     service_key_problems,
 )
+
+from mcc_core.agent_signature import resolve_caller  # noqa: E402
 
 from .pilot_policy import PILOT_POLICY, pilot_policy_hash  # noqa: E402
 
@@ -199,15 +201,16 @@ class EvaluateResponse(BaseModel):
 
 # ---------- Auth ----------
 
-def get_caller(x_api_key: str = Header(...)) -> str:
+def get_caller(request: Request, x_api_key: Optional[str] = Header(default=None)) -> str:
     # The tenant's shared key, or (V05 part 2) a registered, active per-agent
     # credential of this tenant -- so an agent needs only its own key. These
     # routes are decision-only/read-only and grant no agent identity.
-    if secrets.compare_digest(x_api_key.encode(), settings.api_key.encode()):
+    if x_api_key is not None and secrets.compare_digest(
+            x_api_key.encode(), settings.api_key.encode()):
         return "pilot"
     registry = getattr(globals().get("governance"), "agent_credentials", None)
-    if registry is not None and registry.resolve(
-            x_api_key, tenant_id=settings.tenant_id).agent is not None:
+    if registry is not None and resolve_caller(
+            registry, request.scope, x_api_key, tenant_id=settings.tenant_id).agent is not None:
         return "pilot"
     raise HTTPException(status_code=401, detail="INVALID_API_KEY")
 
@@ -450,12 +453,12 @@ async def _stop_audit_integrity_monitor() -> None:
         await governance.integrity_monitor.stop_periodic_verification()
 
 
-def get_evaluate_caller(x_api_key: str = Header(...)):
+def get_evaluate_caller(request: Request, x_api_key: Optional[str] = Header(default=None)):
     """F1: ``(tenant_id, agent)`` for /evaluate -- the AuthenticatedAgent of a
     registered per-agent credential, or ``None`` for the shared tenant key."""
     from .governance_api import evaluate_caller_dep
     registry = getattr(globals().get("governance"), "agent_credentials", None)
-    return evaluate_caller_dep(settings.api_key, settings.tenant_id, registry)(x_api_key)
+    return evaluate_caller_dep(settings.api_key, settings.tenant_id, registry)(request, x_api_key)
 
 
 @app.post("/evaluate", response_model=EvaluateResponse, response_model_exclude_none=False)

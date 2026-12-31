@@ -39,6 +39,7 @@ def _write_module_test_registry() -> str:
     import json as _json
 
     from mcc_core.agent_identity import hash_agent_key
+    from tests._agent_credentials import signing_agent_key
     path = os.path.join(tempfile.mkdtemp(prefix="mcc-test-agents-"), "agents.json")
     with open(path, "w", encoding="utf-8") as f:
         _json.dump({"agents": [
@@ -48,8 +49,12 @@ def _write_module_test_registry() -> str:
             # a REVOKED credential, for refusal tests (agent/revoked)
             {"credential_id": "module-test-revoked", "tenant_id": "pilot",
              "principal_id": "agent/revoked",
-             "key_sha256": hash_agent_key("demo-key::agent::agent/revoked"), "status": "revoked"}]}, f)
+             "key_sha256": hash_agent_key("demo-key::agent::agent/revoked"), "status": "revoked"},
+            {"credential_id": "module-test-signer", "tenant_id": "pilot",
+             "principal_id": "agent/signer",
+             "public_key": signing_agent_key().public_key_b64(), "status": "active"}]}, f)
     return path
 
 
+os.environ.setdefault("MCC_AGENT_SIGNATURE_AUDIENCE", "test-deployment")
 os.environ.setdefault("MCC_AGENT_CREDENTIALS_CONFIG", _write_module_test_registry())
