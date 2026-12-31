@@ -18,12 +18,18 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 
 from mcc_core import RUNTIME_VERSION
+from mcc_core.deployment_mode import is_enforcement_mode
 
 from examples.governed_agent.agent import Agent, ProposedAction
 
 from .canonical_action import CanonicalActionError, action_hash, build_canonical_action
 from .config import EgressSettings
-from .models import HTTPExecuteRequest, HTTPExecuteResponse, Outcome
+from .models import (
+    ApprovalApproveRequest,
+    HTTPExecuteRequest,
+    HTTPExecuteResponse,
+    Outcome,
+)
 from .observability import (
     EXECUTOR_CATEGORY_TO_CODE,
     CorrelationError,
@@ -66,6 +72,7 @@ _CODE_OUTCOME = {
     ErrorCode.APPROVAL_INVALID: (Outcome.DENY, 403),
     ErrorCode.MANDATE_INVALID: (Outcome.DENY, 403),
     ErrorCode.GOVERNANCE_DENY: (Outcome.DENY, 403),
+    ErrorCode.QUERY_NOT_ALLOWED: (Outcome.DENY, 403),
     ErrorCode.INTERNAL_ERROR: (Outcome.GOVERNANCE_UNAVAILABLE, 503),
 }
 
@@ -354,15 +361,44 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
         service = EgressService(runtime, metrics=metrics)
     except Exception as exc:  # noqa: BLE001
         startup_error = f"{type(exc).__name__}: {exc}"
-        if cfg.mcc_env == "pilot":
+        # An unrecognized MCC_DEPLOYMENT_MODE raises from this check itself.
+        if cfg.mcc_env == "pilot" or is_enforcement_mode(env):
             raise
 
     application = FastAPI(title="MCC-Core Enforced Egress Proxy", version=RUNTIME_VERSION)
 
-    def require_api_key(x_api_key: str = Header(...)) -> str:
-        if x_api_key != cfg.api_key:
-            raise HTTPException(status_code=401, detail="INVALID_API_KEY")
-        return "agent"
+    # F1b: per-principal identity. The egress key used to be ONE service key
+    # and ``actor`` a body field, so any key holder chose whose http.egress
+    # mandate was evaluated (reproduced on 0315574: actor=agent/egress ->
+    # EXECUTED). Now X-API-Key must be a registered per-agent credential of
+    # this runtime's tenant (MCC_AGENT_CREDENTIALS_CONFIG, hashes only) and
+    # ``actor`` must equal that principal. The shared service key is refused
+    # in strict mode (the default); explicit legacy-shared-key restores the
+    # old, unprotected behaviour. A malformed registry refuses to start.
+    from mcc_core.agent_identity import (
+        AGENT_IDENTITY_LEGACY,
+        agent_identity_mode_from_env,
+        agent_registry_from_env,
+        principal_binding_error,
+    )
+    identity_mode = agent_identity_mode_from_env(env)
+    agent_credentials = agent_registry_from_env(env)
+    egress_tenant = cfg.tenant_id
+
+    def require_api_key(x_api_key: str = Header(...)):
+        if agent_credentials is not None:
+            res = agent_credentials.resolve(x_api_key, tenant_id=egress_tenant)
+            if res.agent is not None:
+                return res.agent
+            if res.error in ("AGENT_CREDENTIAL_REVOKED", "AGENT_CREDENTIAL_WRONG_TENANT"):
+                raise HTTPException(status_code=403, detail=res.error)
+        if x_api_key == cfg.api_key:
+            if identity_mode == AGENT_IDENTITY_LEGACY:
+                return None
+            raise HTTPException(status_code=403, detail=(
+                "AGENT_IDENTITY_REQUIRED: the egress service key cannot assert an actor; "
+                "use a registered per-agent credential"))
+        raise HTTPException(status_code=401, detail="INVALID_API_KEY")
 
     def require_operator(x_operator_key: Optional[str] = Header(default=None)) -> str:
         # No operator key configured, or a wrong one -> no operator actions (403).
@@ -373,7 +409,13 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
     @application.post("/v1/http/execute", response_model=HTTPExecuteResponse,
                       response_model_exclude_none=True)
     async def http_execute(req: HTTPExecuteRequest, response: Response,
-                           _=Depends(require_api_key)) -> HTTPExecuteResponse:
+                           agent=Depends(require_api_key)) -> HTTPExecuteResponse:
+        # F1b: the body's actor is never proof -- it must BE the authenticated
+        # principal. Refused before any proposal, approval/challenge use,
+        # reservation, audit record or outbound call.
+        identity_error = principal_binding_error(agent, claimed=req.actor, mode=identity_mode)
+        if identity_error is not None:
+            raise HTTPException(status_code=403, detail=identity_error)
         if service is None:
             metrics.failclosed_dependency.inc()
             response.status_code = 503
@@ -386,8 +428,22 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
             response.headers["X-MCC-Correlation-Id"] = body.correlation_id
         return body
 
+    @application.get("/v1/approvals/{request_id}/review")
+    async def review_approval(request_id: str,
+                              _=Depends(require_operator)) -> Dict[str, Any]:
+        """The exact canonical request (method, host, path, query, body) an
+        approval would authorize, plus the review_digest approve() accepts.
+        Operator boundary only: it carries the request content."""
+        if service is None:
+            raise HTTPException(status_code=503, detail="runtime not initialized")
+        view = await service.rt.operator.review(request_id)
+        if view is None:
+            raise HTTPException(status_code=404, detail="approval not found")
+        return view
+
     @application.post("/v1/approvals/{request_id}/approve")
     async def approve(request_id: str, response: Response,
+                      req: Optional[ApprovalApproveRequest] = None,
                       _=Depends(require_operator)) -> Dict[str, Any]:
         """Operator grants a pending ESCALATE approval. Delegates to the embedded
         runtime's ApprovalService (mints a single-use mandate); it executes
@@ -395,7 +451,13 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
         if service is None:
             response.status_code = 503
             return {"approved": False, "reason": "runtime not initialized"}
-        ok = await service.rt.operator.approve(request_id)
+        from mcc_core.approvals import ApprovalReviewError
+        try:
+            ok = await service.rt.operator.approve(
+                request_id, review_digest=req.review_digest if req else None)
+        except ApprovalReviewError as exc:
+            response.status_code = 409
+            return {"approved": False, "request_id": request_id, "reason": exc.code}
         if not ok:
             response.status_code = 409
         return {"approved": bool(ok), "request_id": request_id}

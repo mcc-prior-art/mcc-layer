@@ -530,8 +530,7 @@ def test_negative_amount_cannot_reduce_aggregate():
 # systems already rely on for anything sharing state across hosts -- Redis's
 # own key expiry is wall-clock based too). Nothing threads a monotonic value
 # into it: every production call site (EnforcementCoordinator.enforce, and
-# every caller of it -- gateway/governance_service.py,
-# interceptors/egress_proxy.py, main.py) omits ``now=`` entirely, so each
+# every caller of it -- gateway/governance_service.py, main.py) omits ``now=`` entirely, so each
 # registry always resolves its OWN appropriate default independently. This
 # is the same client-wall-clock trust assumption the pre-existing
 # fixed-window design already relied on (its bucket formula also used
@@ -606,7 +605,6 @@ def test_no_production_call_site_passes_an_explicit_now_to_velocity_reserve():
     root = Path(__file__).resolve().parents[1]
     call_sites = [
         root / "gateway" / "governance_service.py",
-        root / "interceptors" / "egress_proxy.py",
         root / "main.py",
     ]
     found_enforce_call = False

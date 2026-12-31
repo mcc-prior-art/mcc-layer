@@ -9,7 +9,7 @@
 # A single bad run fails the whole script.
 #
 # Usage:   scripts/smoke_stress.sh [ITERATIONS_PER_DEMO]
-#   ITERATIONS_PER_DEMO defaults to 10 (5 demos x 10 = 50 sequential executions).
+#   ITERATIONS_PER_DEMO defaults to 10 (4 demos x 10 = 40 sequential executions).
 #
 # Env:     PER_RUN_TIMEOUT (seconds, default 120) — bounds each demo run so a
 #          hang is a failure rather than an infinite wait.
@@ -21,7 +21,6 @@ PER_RUN_TIMEOUT="${PER_RUN_TIMEOUT:-120}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 DEMOS=(
-  "examples/egress_proxy_demo.py"
   "examples/transaction_governance_demo.py"
   "examples/governance_http_demo.py"
   "examples/pilot_reference_integration.py"

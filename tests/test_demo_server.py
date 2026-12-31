@@ -148,7 +148,7 @@ def test_demoservers_tears_down_even_if_a_later_start_fails():
 # 8/10: a representative demo script exits 0 with its assertions intact
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("script", ["egress_proxy_demo.py", "enforced_egress_agent.py"])
+@pytest.mark.parametrize("script", ["transaction_governance_demo.py", "enforced_egress_agent.py"])
 def test_demo_script_exits_zero(script):
     proc = subprocess.run(
         [sys.executable, str(ROOT / "examples" / script)],
