@@ -3,7 +3,7 @@
 Deploy and integrate the *existing* unified governance runtime as a real
 execution-control layer. This package adds no governance logic of its own — it
 is a thin, supported surface over the runtime that already lives in
-``mcc_core`` / ``gateway`` / ``interceptors``:
+``mcc_core`` / ``gateway`` / ``egress_proxy``:
 
 * :class:`pilot.client.MCCGatewayClient` — a typed Python client for the
   deployed HTTP gateway. It submits proposals, reads the four verdicts

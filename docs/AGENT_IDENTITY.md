@@ -307,7 +307,7 @@ regression tests: `tests/test_f1_consensus_identity_http.py`.
   unchanged — the shared key is a tenant **service** credential that is never
   provisioned into agent containers (enforced by the PR #135 isolation
   test). `/evaluate` mints a signed token but no gateway execute route
-  accepts one; its consumers are interceptors.
+  accepts one.
   *Superseded by F1b (below): the shared key now obtains no `/evaluate`
   decision for any identity in strict mode.*
 - **The evaluator quorum votes only for the agent that asked.** `/vote`
@@ -399,21 +399,14 @@ Regression suite: `tests/test_f1b_runtime_identity_http.py`.
 - **Unknown → 401; revoked / other-tenant → 403**; a registered credential
   of another tenant never matches, even under the same principal name.
 - **Missing or unusable identity configuration fails closed.** A set but
-  malformed registry refuses to start (every runtime). The interceptor
-  without a registry refuses every caller (`AGENT_IDENTITY_UNAVAILABLE`).
+  malformed registry refuses to start (every runtime).
   `main.py` refuses to start if one principal is registered in two tenants
   (its tenant is derived from the credential).
 - **Per runtime.**
   - *Gateway `/evaluate`*: `evaluate_identity_error` — an agent key evaluates
     only as itself (`identity` and `actor_id`), the shared key is refused.
-  - *MVP interceptor*: the caller presents **its own** key in
-    `X-MCC-Agent-Key`. The interceptor resolves it against the registry of
-    its tenant (`MCC_GATEWAY_TENANT_ID`), requires `X-MCC-Identity` (if sent)
-    to equal the principal, and forwards **that same credential** to the
-    gateway's `/evaluate`, so the gateway authenticates the caller's own
-    principal. The interceptor's service key no longer authorizes arbitrary
-    caller-selected actors (the strict gateway refuses it). The credential
-    header is stripped before the request is forwarded upstream.
+  - *MVP interceptor*: removed. It bound the caller's identity but not the
+    destination host, method or query. Use the egress proxy.
   - *Egress proxy*: `X-API-Key` must be a registered credential of the
     proxy's tenant (`MCC_EGRESS_TENANT_ID`, default `governed-agent-demo`);
     `actor` must equal the principal.
@@ -481,7 +474,6 @@ credentials stay bound to their own principal in every mode.
 | VoltAgent evaluator quorum `POST /vote` | no: signs votes over the gateway's authoritative payload | **yes (F1)**: registered credential, actor = principal, credential forwarded to `/evaluate`, votes carry the tenant | quorum shared key only in explicit legacy mode |
 | `main.py` `/evaluate`, `/evaluate/challenge` (separate runtime) | no | **yes (F1b)**: tenant + principal from the credential; `agent/<session_id>` must be the principal; idempotency cache keyed by actor | shared key refused (strict). Its embedded coordinator stays tenant-unscoped (single-tenant-per-credential deployment) |
 | egress proxy `POST /v1/http/execute` (separate service) | no: config `AuthorityModel` + optional consensus | **yes (F1b)**: per-agent credential of the proxy's tenant; `actor` must be the principal; approvals bound to their actor | service key refused (strict). Its coordinator stays tenant-unscoped (votes need no `tenant_id`) |
-| MVP interceptor (`interceptors/egress_proxy.py`) | no | **yes (F1b)**: caller's own key in `X-MCC-Agent-Key`, resolved by the interceptor and forwarded to `/evaluate`; `X-MCC-Identity` must be the principal | no registry → every caller refused; credential header stripped upstream. Not mTLS / workload attestation |
 | Pilot Execution API `POST /v1/proposals`, `/v1/operations/{id}/execute`, `GET /v1/operations/{id}` | no: config `AuthorityModel` | **yes (F1b)**: actor = principal; operation bound to its principal (others: `NOT_FOUND`) | tenant keys (`MCC_PROPOSAL_TENANTS`) only in explicit legacy mode. The MCP adapter forwards the caller's credential to these routes |
 
 **No alternate route consumes a signed mandate**, so none bypasses this
@@ -622,15 +614,11 @@ behaviour, the test now asserts the new behaviour and says so in a comment.
   (`key_for(actor)`, registry written for `EGRESS_TEST_PRINCIPALS`), the
   assurance actuator (`actuator_agent_key`, `sut.actuator_key()`, registry
   via `MCC_ASSURANCE_AGENT_CREDENTIALS`), the egress demos
-  (`egress_proxy_demo`, `transaction_governance_demo`,
-  `enforced_egress_agent`, `python_sdk_quickstart`), `deploy/pilot`'s
+  (`enforced_egress_agent`, `python_sdk_quickstart`), `deploy/pilot`'s
   reference egress agent (own credential file; adds an impersonation check)
   and `docker-compose.pilot.yml` (provisioning init container; one container
   per principal: `mcc-agent` = agent/crm, `mcc-agent-escalate` =
   agent/intern).
-- **Interceptor callers** send `X-MCC-Agent-Key` (`test_egress_proxy`,
-  `test_egress_observability`, the demos). Test `decide` stubs accept the
-  forwarded `credential=` keyword.
 - **`main.py` callers** use `session_id` = the principal's name
   (`MAIN_SESSION`, `module_headers`); `test_mcc_core`'s cache-expiry test
   reads the actor-keyed cache entry. The root `docker-compose.yml` and

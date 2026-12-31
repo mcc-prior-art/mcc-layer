@@ -53,8 +53,8 @@ none) are not counted. An evaluator should take `tenant_id` and the principal
 from the gateway-issued challenge (`tenant_id`, `principal_id`), never from a
 caller's claim; the VoltAgent quorum authenticates the requesting agent
 itself and votes only for it. Unscoped embedders that call
-`ConsensusVerifier.verify` without `tenant_id` (egress proxy runtime, MVP
-interceptor, `main.py`) keep the previous binding.
+`ConsensusVerifier.verify` without `tenant_id` (egress proxy runtime,
+`main.py`) keep the previous binding.
 
 ## Policy & verdict
 

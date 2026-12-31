@@ -25,7 +25,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # The exact demo set that scripts/smoke_stress.sh runs sequentially — the ones
 # whose shared fixed ports caused the flake.
 SMOKE_DEMOS = [
-    "examples/egress_proxy_demo.py",
     "examples/transaction_governance_demo.py",
     "examples/governance_http_demo.py",
     "examples/pilot_reference_integration.py",
