@@ -420,7 +420,9 @@ Regression suite: `tests/test_f1b_runtime_identity_http.py`.
   - *`main.py`*: tenant and principal from the credential;
     `agent/<session_id>` must equal the principal (the token subject IS the
     principal); the idempotency cache is keyed by tenant **and** actor, so a
-    key never returns another principal's token.
+    key never returns another principal's token. The cached answer is also
+    bound to the action, resource and args: the same key with a different
+    operation is a DENY (`IDEMPOTENCY_KEY_CONFLICT`).
   - *Pilot Execution API*: a proposal's `actor` must equal the principal; the
     stored operation records its `principal_id`; registering an existing
     operation id as another principal is `BINDING_CONFLICT` (in-memory and

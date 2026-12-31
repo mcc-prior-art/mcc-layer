@@ -122,6 +122,7 @@ TTL.
 | OPA unreachable / invalid response | decision = DENY |
 | Policy bundle missing or unreadable | decisions still computed, but **no tokens issued** → no execution |
 | Audit log write fails | decision downgraded to DENY |
+| `main.py`: an `idempotency_key` reused for a different action, resource or args while its cached answer is live | DENY (`IDEMPOTENCY_KEY_CONFLICT`), no token, audited; the original answer stays cached |
 | Token issuance fails | decision downgraded to DENY (downgrade is audited) |
 | Redis unavailable / timeout / indeterminate reply at the gate | nonce state unknown → token rejected (never a fallback to in-memory) |
 | `MCC_NONCE_BACKEND=redis` with no `MCC_REDIS_URL` | startup error (`NonceConfigError`), not a silent in-memory downgrade |
