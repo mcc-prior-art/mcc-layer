@@ -118,8 +118,8 @@ agent --> POST /v1/http/execute {actor, method, url, headers, body, ...}
 - The caller authenticates with its OWN registered credential (`X-API-Key`);
   `actor` must equal that principal (`docs/AGENT_IDENTITY.md`, F1b).
 - An empty host allow-list denies every host.
-- The query string is bound and signed, but no policy rule can limit a query
-  value: `max_body.amount` reads the JSON body only.
+- A query parameter whose name is not in `MCC_EGRESS_ALLOWED_QUERY_PARAMS` is
+  denied; by default none is allowed. The list covers names, not values.
 - The proxy only owns the path if the network leaves the agent no other way
   out. `docs/enforced-http-egress-proxy.md` describes the deployment and its
   limits.

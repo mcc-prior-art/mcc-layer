@@ -14,7 +14,8 @@ import pytest
 
 from egress_proxy.canonical_action import action_hash, build_canonical_action
 from egress_proxy.config import EgressSettings
-from egress_proxy.runtime import build_egress_authority
+from egress_proxy.observability import ErrorCode, classify_reason
+from egress_proxy.runtime import _policy_hash, build_egress_authority
 from mcc_core import DecisionEngine, ExecutionGate, InMemoryNonceRegistry, SigningKey, Verdict
 
 HOLDER = "agent/egress"
@@ -22,13 +23,19 @@ PAY = "https://pay.example/charge"
 POLICY_HASH = "sha256:" + "0" * 64
 
 
-def _verdict(*, allowed_hosts: str = "pay.example", **request) -> Verdict:
-    settings = EgressSettings(
+def _settings(**over) -> EgressSettings:
+    return EgressSettings(**{**dict(
         mcc_env="dev", api_key="agent-key", operator_api_key="op-key",
-        allowed_hosts=allowed_hosts, allowed_methods="get,post", max_amount=5000)
-    return build_egress_authority(settings).evaluate(
-        identity=HOLDER, action="http.request",
-        context=build_canonical_action(**request)).verdict
+        allowed_hosts="pay.example", allowed_methods="get,post", max_amount=5000), **over})
+
+
+def _decide(*, identity: str = HOLDER, settings: dict = {}, **request):
+    return build_egress_authority(_settings(**settings)).evaluate(
+        identity=identity, action="http.request", context=build_canonical_action(**request))
+
+
+def _verdict(*, allowed_hosts: str = "pay.example", **request) -> Verdict:
+    return _decide(settings={"allowed_hosts": allowed_hosts}, **request).verdict
 
 
 def test_control_the_ordinary_payment_is_allowed():
@@ -78,3 +85,55 @@ def test_a_token_authorizes_only_the_destination_it_was_signed_for(changed):
     assert verify(signed).allowed
     refused = verify(other)
     assert not refused.allowed and "PAYLOAD" in refused.reason.upper()
+
+
+# --- query parameters: denied unless their name is listed ---
+
+BODY = {"amount": 1}
+
+
+@pytest.mark.parametrize("identity", [HOLDER, "agent/no-mandate"])
+@pytest.mark.parametrize("query", [
+    "amount=1000000", "note=ok&amount=1000000", "Note=x", "NOTE=x", "note%20=x", "note[]=x",
+    "%6Eote2=x", "amount", "=x", "note=1&note2=2",
+])
+def test_unlisted_query_parameter_is_denied_for_every_identity(identity, query):
+    d = _decide(identity=identity, settings={"allowed_query_params": "note"},
+                method="POST", url=f"{PAY}?{query}", body=BODY)
+    assert d.verdict == Verdict.DENY and d.reason.startswith("QUERY_NOT_ALLOWED")
+    assert classify_reason(d.reason) == ErrorCode.QUERY_NOT_ALLOWED
+
+
+def test_no_query_parameter_is_allowed_by_default():
+    assert _decide(method="POST", url=f"{PAY}?note=x", body=BODY).verdict == Verdict.DENY
+    assert _decide(method="POST", url=PAY, body=BODY).verdict == Verdict.ALLOW
+
+
+@pytest.mark.parametrize("query", ["note=x", "note=1&note=2", "note=", "pageSize=5&note=x"])
+def test_listed_query_parameters_are_allowed(query):
+    assert _decide(settings={"allowed_query_params": " note , pageSize "},
+                   method="POST", url=f"{PAY}?{query}", body=BODY).verdict == Verdict.ALLOW
+
+
+def test_listed_parameters_leave_the_other_verdicts_unchanged():
+    listed = {"allowed_query_params": "note"}
+    url = f"{PAY}?note=x"
+    assert _decide(settings=listed, method="POST", url=url,
+                   body={"amount": 9000}).verdict == Verdict.CONSTRAIN
+    assert _decide(settings=listed, identity="agent/no-mandate", method="POST", url=url,
+                   body=BODY).verdict == Verdict.ESCALATE
+
+
+@pytest.mark.parametrize("query", ["note=x", 7, [["note"]], [None], [[["note"], "x"]], {"note": "1"}])
+def test_malformed_query_in_the_action_is_denied(query):
+    action = build_canonical_action(method="POST", url=PAY, body=BODY)
+    action["query"] = query
+    d = build_egress_authority(_settings(allowed_query_params="note")).evaluate(
+        identity=HOLDER, action="http.request", context=action)
+    assert d.verdict == Verdict.DENY
+
+
+def test_the_list_is_part_of_the_policy_hash():
+    assert _policy_hash(_settings()) != _policy_hash(_settings(allowed_query_params="note"))
+    assert (_policy_hash(_settings(allowed_query_params="a,b"))
+            == _policy_hash(_settings(allowed_query_params="b, a")))
