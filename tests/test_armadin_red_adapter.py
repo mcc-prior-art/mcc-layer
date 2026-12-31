@@ -10,7 +10,8 @@ from fastapi import FastAPI
 
 from examples._demo_server import DemoServer, free_port
 from gateway.proposal_api import mount_proposal_routes
-from integrations.armadin_red.adapter import MAX_BYTES, import_tickets, prepare
+from integrations.armadin_red.adapter import MAX_BYTES, PRINCIPAL, import_tickets, prepare
+from mcc_core.agent_identity import AgentCredentialRegistry
 from mcc_proposal import (HttpProposalBackend, InMemoryProposalRegistry, InProcessProposalBackend,
                           MCCProposalService, ProposalBackendError)
 
@@ -21,6 +22,11 @@ SAMPLE = (ROOT / "example.json").read_bytes()
 
 def submit(backend, raw=SAMPLE, mapping=MAPPING, credential="test-a"):
     return asyncio.run(import_tickets(raw, mapping, backend=backend, credential=credential))
+
+
+def credentials(**keys):
+    return AgentCredentialRegistry.from_key_map(
+        {key.replace("_", "-"): value for key, value in keys.items()})
 
 
 def encode(value):
@@ -75,7 +81,7 @@ def test_same_id_cannot_change_asset_even_across_batches():
     with pytest.raises(ValueError, match="Conflicting"):
         prepare(encode(rows), encode(config))
     backend = InProcessProposalBackend(service=MCCProposalService(proposals=InMemoryProposalRegistry()),
-                                       tenants={"test-a": "a"})
+                                       agent_credentials=credentials(test_a=("a", PRINCIPAL)))
     original = submit(backend)
     with pytest.raises(ProposalBackendError):
         submit(backend, encode([rows[-1]]), encode(config))
@@ -97,12 +103,15 @@ def test_loopback_gateway_idempotency_and_tenant_isolation(monkeypatch):
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     app = FastAPI()
     service = MCCProposalService(proposals=InMemoryProposalRegistry())
-    mount_proposal_routes(app, service, tenants={"test-a": "a", "test-b": "b"})
+    mount_proposal_routes(app, service, tenants={"shared": "a"}, agent_credentials=credentials(
+        test_a=("a", PRINCIPAL), test_b=("b", PRINCIPAL), test_c=("a", "agent/other")))
     port = free_port()
     with DemoServer(app, port):
         backend = HttpProposalBackend(base_url=f"http://127.0.0.1:{port}")
-        with pytest.raises(ProposalBackendError):
-            submit(backend, credential="invalid")
+        for key, error in (("invalid", "401"), ("shared", "AGENT_IDENTITY_REQUIRED"),
+                           ("test-c", "AGENT_PRINCIPAL_MISMATCH")):
+            with pytest.raises(ProposalBackendError, match=error):
+                submit(backend, credential=key)
         receipt, = submit(backend)
         assert receipt["status"] == "PROPOSED"
         assert submit(backend) == [receipt]

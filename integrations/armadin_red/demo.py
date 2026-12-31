@@ -6,9 +6,10 @@ import json
 import secrets
 from pathlib import Path
 
+from mcc_core.agent_identity import AgentCredentialRegistry
 from mcc_proposal import InMemoryProposalRegistry, InProcessProposalBackend, MCCProposalService
 from mcc_proposal.transport import ProposalBackendError
-from .adapter import MAX_BYTES, import_tickets, prepare
+from .adapter import MAX_BYTES, PRINCIPAL, import_tickets, prepare
 
 HERE = Path(__file__).parent
 
@@ -32,7 +33,8 @@ def main():
             credential = secrets.token_hex(32)
             backend = InProcessProposalBackend(
                 service=MCCProposalService(proposals=InMemoryProposalRegistry()),
-                tenants={credential: "demo"})
+                agent_credentials=AgentCredentialRegistry.from_key_map(
+                    {credential: ("demo", PRINCIPAL)}))
             result = asyncio.run(import_tickets(raw, mapping, backend=backend, credential=credential))
     except (ValueError, OSError, ProposalBackendError) as exc:
         parser.error(str(exc))
