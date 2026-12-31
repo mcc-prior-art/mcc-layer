@@ -201,8 +201,8 @@ def test_legacy_isolation_modes_still_work_in_reference_mode(module, tmp_path):
 
 
 def test_the_shared_identity_selector_refuses_for_every_other_service():
-    """The quorum, the pilot execution API, the proposal transport and the
-    interceptor all select their mode through this one function."""
+    """The quorum, the pilot execution API, and the proposal
+    transport all select their mode through this one function."""
     from mcc_core.agent_identity import agent_identity_mode_from_env
 
     enforcement = {"MCC_DEPLOYMENT_MODE": "enforcement"}

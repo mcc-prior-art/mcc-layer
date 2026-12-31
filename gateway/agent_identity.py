@@ -1,6 +1,6 @@
 """Per-agent authenticated identity -- moved to :mod:`mcc_core.agent_identity`
 (F1b) so separately deployed runtimes that ship only ``src/`` (``main.py``,
-the egress proxy, the MVP interceptor) use the SAME registry and checks as
+the egress proxy) use the SAME registry and checks as
 the gateway. This module re-exports it unchanged for existing imports."""
 from mcc_core.agent_identity import (  # noqa: F401
     AGENT_IDENTITY_LEGACY,

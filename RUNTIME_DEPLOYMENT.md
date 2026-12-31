@@ -78,8 +78,6 @@ absent from a gate's trust set is effectively revoked (UNTRUSTED_KEY → deny).
 | `MCC_APPROVER_KEY_ID` | `mcc-approver-1` | kid for the approver key |
 | `MCC_UPSTREAM_BASE` | *(unset)* | upstream base URL governed execution forwards to (via the coordinator only) |
 | `MCC_GATEWAY_OPERATOR_API_KEY` | *(empty)* | operator boundary for approve/deny/revoke/trust admin; empty disables operator actions (fail closed) |
-| `MCC_PROXY_COORDINATOR` | `1` | proxy runs the a-h EnforcementCoordinator (idempotency + velocity); `0` = gate-only path |
-| `MCC_PROXY_AUDIT_LOG_PATH` | `proxy-audit.jsonl` | enforcement-side audit-before-actuation chain (set outside the repo in production) |
 | `MCC_API_KEY` | `demo-key` | replace in production |
 
 ---
@@ -162,7 +160,7 @@ returned as `inline` with `enforce=true`. `reference` mode is unchanged.
 **Not covered.** The checks reject known-bad values; they do not measure key
 strength. `MCC_APPROVAL_BACKEND`, `MCC_VELOCITY_BACKEND` and
 `MCC_CHALLENGE_BACKEND` may still be `memory`. The egress proxy's approval
-signer is always generated at startup. The MVP interceptor checks only the
-identity mode, and the deprecated `server/app.py` has no such check.
+signer is always generated at startup. The deprecated `server/app.py` has no
+such check.
 
 None of these conditions are configurable to fail open.
