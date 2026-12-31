@@ -328,7 +328,7 @@ def stack(tmp_path_factory):
     facts: Dict = {"canary": canary}
     try:
         if os.environ.get("MCC_E2E_NO_BUILD") != "1":
-            dc.run("build", timeout=2400)
+            dc.run("--profile", "operator", "build", timeout=2400)
         dc.run("up", "-d", "--no-build", timeout=900)
         deadline = time.time() + 600
         for svc in ("mcc-gateway", *EVALUATORS, B_SVC, A_SVC):
@@ -408,7 +408,7 @@ def _collect(dc: Compose, canary: Dict[str, str]) -> Dict:
     cred_a, cred_b = _read_cred(dc, A_SVC), _read_cred(dc, B_SVC)
     f["cred_a_principal"], f["cred_b_principal"] = cred_a["principal_id"], cred_b["principal_id"]
     operator = json.loads(dc.run("run", "--rm", "-T", "--no-deps", "pilot-operator",
-                                 "cat", "/run/mcc-operator/credential.json", timeout=2400).stdout)
+                                 "cat", "/run/mcc-operator/credential.json").stdout.splitlines()[-1])
     f["operator_principal"] = operator["principal_id"]
     # The one line of base64 inside each PEM key.
     key_op = operator["signing_key"].splitlines()[1]

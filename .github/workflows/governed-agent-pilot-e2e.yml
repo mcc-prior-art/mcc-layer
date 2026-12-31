@@ -31,7 +31,7 @@ jobs:
           for expected in \
             "PILOT PASSED (agent/crm)" "PILOT PASSED (agent/intern)" \
             "[ESCALATE ] after approval executed=True" "sent_amount=5000" \
-            "[IMPERSONATE] as agent/intern: HTTP 403" "direct pilot-api call from agent failed"; do
+            "[ALLOW    ] outcome=ALLOW executed=True" "[IMPERSONATE] as agent/intern: HTTP 403" "direct pilot-api call from agent failed"; do
             grep -qF "$expected" compose.log || { echo "::error::missing: $expected"; exit 1; }
           done
 
