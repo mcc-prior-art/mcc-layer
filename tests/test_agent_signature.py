@@ -22,10 +22,11 @@ from mcc_core.agent_identity import AgentCredentialConfigError, AgentCredentialR
 from mcc_core.agent_signature import (
     MAX_BODY_BYTES,
     AgentRequestVerifier,
-    AgentSignatureMiddleware,
-    install_agent_signatures,
+    AgentAuthMiddleware,
+    install_agent_auth,
     resolve_caller,
 )
+from mcc_core.mandate import InMemoryRevocationRegistry
 from mcc_core.signing import canonical_bytes
 from mcc_core.trusted_time import TimeTrustError
 from tests._agent_credentials import AGENT_SIGNATURE_AUDIENCE, signing_agent_key
@@ -60,11 +61,14 @@ class Clock:
 class App:
     """The middleware in front of an application that reports who called."""
 
-    def __init__(self, nonces=None):
+    def __init__(self, nonces=None, revocations=None):
         self.registry, self.clock, self.calls = make_registry(), Clock(), []
-        self.asgi = AgentSignatureMiddleware(self._inner, verifier=AgentRequestVerifier(
-            registry=self.registry, audience=AUD, nonce_registry=nonces or InMemoryNonceRegistry(),
-            time_source=self.clock))
+        self.revocations = revocations or InMemoryRevocationRegistry()
+        self.asgi = AgentAuthMiddleware(
+            self._inner, registry=self.registry, revocations=self.revocations,
+            verifier=AgentRequestVerifier(
+                registry=self.registry, audience=AUD, nonce_registry=nonces or InMemoryNonceRegistry(),
+                time_source=self.clock))
 
     async def _inner(self, scope, receive, send):
         body = (await receive())["body"]
@@ -316,35 +320,35 @@ class FakeApp:
         self.state, self.added = type("State", (), {})(), []
 
     def add_middleware(self, cls, **kw):
-        self.added.append(kw["verifier"])
+        self.added.append(kw)
 
 
 def test_startup_configuration():
     registry, app = make_registry(), FakeApp()
     with pytest.raises(AgentCredentialConfigError, match="AUDIENCE"):
-        install_agent_signatures(app, registry, env={})
+        install_agent_auth(app, registry, env={})
     env = {"MCC_AGENT_SIGNATURE_AUDIENCE": AUD}
-    install_agent_signatures(app, registry, env=env)
-    install_agent_signatures(app, registry, env=env)          # each route group calls it
+    install_agent_auth(app, registry, env=env)
+    install_agent_auth(app, registry, env=env)          # each route group calls it
     assert len(app.added) == 1
     with pytest.raises(AgentCredentialConfigError, match="two agent registries"):
-        install_agent_signatures(app, make_registry(), env=env)
+        install_agent_auth(app, make_registry(), env=env)
     # Replay protection follows the deployment's rules: enforcement needs Redis.
     from mcc_core.nonce import NonceConfigError
     with pytest.raises(NonceConfigError):
-        install_agent_signatures(FakeApp(), registry, env={**env, "MCC_DEPLOYMENT_MODE": "enforcement"})
+        install_agent_auth(FakeApp(), registry, env={**env, "MCC_DEPLOYMENT_MODE": "enforcement"})
 
 
 def test_bearer_keys_can_be_ruled_out():
     env = {"MCC_AGENT_SIGNATURE_AUDIENCE": AUD, "MCC_REQUIRE_SIGNED_AGENTS": "true"}
     with pytest.raises(AgentCredentialConfigError, match="cred-bearer"):
-        install_agent_signatures(FakeApp(), make_registry(), env=env)
+        install_agent_auth(FakeApp(), make_registry(), env=env)
     with pytest.raises(AgentCredentialConfigError):
-        install_agent_signatures(FakeApp(), None, env=env)
+        install_agent_auth(FakeApp(), None, env=env)
     with pytest.raises(AgentCredentialConfigError):
-        install_agent_signatures(FakeApp(), None, env={"MCC_REQUIRE_SIGNED_AGENTS": "ture"})
+        install_agent_auth(FakeApp(), None, env={"MCC_REQUIRE_SIGNED_AGENTS": "ture"})
     app = FakeApp()
-    install_agent_signatures(app, AgentCredentialRegistry([
+    install_agent_auth(app, AgentCredentialRegistry([
         entry("cred-a", A), entry("x", B, status="revoked", key_sha256=hash_agent_key("k"))]), env=env)
     assert len(app.added) == 1
 

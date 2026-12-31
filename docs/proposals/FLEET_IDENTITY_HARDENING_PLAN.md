@@ -45,6 +45,12 @@
 > VoltAgent client and quorum, the pilot composes. F2 and F4–F7 are not
 > implemented. The fleet objective stays **OPEN**.
 
+> **Status update (F2, online revocation):** implemented without a cache, so
+> there is no `T_cache`: each agent request asks the shared list. Tested under
+> traffic on two gateways and an egress proxy with a real Redis. **Open from
+> section 3.B:** the signed registry bundle with rollback protection, and the
+> re-check of the credential at dispatch.
+
 ## 1. Objective and threat model
 
 **Objective.** A fully compromised agent B must not acquire agent A's identity

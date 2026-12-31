@@ -175,8 +175,8 @@ def mount_proposal_routes(
     that principal, and only that principal can read its status. ``tenants``
     (shared tenant keys) is honoured only in explicit legacy mode."""
 
-    from mcc_core.agent_signature import install_agent_signatures
-    install_agent_signatures(app, agent_credentials)
+    from mcc_core.agent_signature import install_agent_auth
+    install_agent_auth(app, agent_credentials)
     get_principal = get_principal_dependency(tenants, agent_credentials, identity_mode)
 
     @app.post("/v1/proposals")

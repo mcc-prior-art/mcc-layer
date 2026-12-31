@@ -156,7 +156,6 @@ either signing or bearer, never both.
   still use bearer keys. The quorum forwards the agent's key to `/evaluate`,
   which a signature for another service cannot replace.
 - The operator key is still a bearer key.
-- Revocation still needs a restart.
 
 ## Provisioning, rotation and revocation
 
@@ -170,9 +169,8 @@ python scripts/generate_agent_credential.py --config secrets/agents.json --revok
 
 - **Multiple active keys.** A principal may hold several active credentials,
   so rotation needs no downtime.
-- **When changes take effect.** The registry is read at startup; restart or
-  roll the gateway instances after any change. A revoked credential is refused
-  (403) from the next start.
+- **When changes take effect.** The registry file is read at startup, so a new
+  credential needs a restart. A revocation does not; see the next section.
 - **Same key on every agent route.** A registered credential also works on the
   read-only routes of its own tenant (`/mandates/verify`, approval status,
   `gateway/app.py` `/verify`), on `/evaluate` **for its own principal only**,
@@ -182,6 +180,39 @@ python scripts/generate_agent_credential.py --config secrets/agents.json --revok
 - **Ambiguity refuses to start.** A mount's shared key that is also a
   registered credential is refused (`AgentCredentialConfigError`): one secret
   must not mean both "any agent of this tenant" and "this agent".
+
+## Revoking without a restart
+
+```bash
+# through the gateway
+curl -X POST -H "X-Operator-Key: …" https://gateway/agents/credentials/<credential_id>/revoke
+# or with the services' own MCC_REVOCATION_BACKEND=redis, MCC_REDIS_URL and
+# MCC_REDIS_NAMESPACE / MCC_ENV in the environment; this also marks the file
+python scripts/generate_agent_credential.py --config secrets/agents.json --revoke <credential_id>
+```
+
+Every service asks the shared list on **every** request from a registered agent
+and caches nothing. A request that arrives after the revocation is refused
+(`403 AGENT_CREDENTIAL_REVOKED`) on every gateway, egress proxy, `main.py` and
+Pilot Execution API that uses the same Redis namespace.
+
+- **The list cannot be read:** agents are refused, `503 AGENT_REVOCATION_UNAVAILABLE`.
+  With `MCC_REVOCATION_BACKEND=redis` these services therefore need Redis for
+  every agent request, also for read-only ones.
+- **In-memory backend** (default outside enforcement): the revocation covers one
+  process until it restarts. The gateway answers `"shared": false`.
+- **Enforcement** requires `MCC_REVOCATION_BACKEND=redis` in every service with an
+  agent registry, now including `main.py` and the egress proxy.
+- **Always mark the credential revoked in the file too.** The list is lost if
+  Redis loses its data. The script does both, the gateway route does not.
+- There is no undo. Provision a new credential.
+- `credential_id` must be unique across services sharing a namespace; revoking an
+  id revokes it on all of them.
+
+**Not covered:** a request authenticated before the revocation may still finish,
+and an approval or mandate stays valid for the agent's other credentials (revoke
+the mandate as well if needed). A replicated Redis can answer from before the
+revocation until the replica catches up.
 
 ## Migration
 
@@ -312,7 +343,8 @@ any of these is compromised:
   it, which can deny service (delete or alter a hand-off). It grants no
   authority: the mandate is signed for its subject and exact operation. Per-agent
   state volumes are a follow-up.
-- **Revocation latency.** Revocation takes effect when the gateway restarts.
+- **Requests already accepted.** An online revocation (*Revoking without a restart*)
+  does not stop a request that was authenticated before it.
 
 See `docs/proposals/FLEET_IDENTITY_HARDENING_PLAN.md` (PROPOSAL; F1 implemented,
 see the next section; F2-F7 not implemented) for the follow-up design.

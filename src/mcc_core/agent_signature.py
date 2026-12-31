@@ -1,4 +1,5 @@
-"""Signed agent requests: proof of possession for an agent's identity.
+"""What stands between a request and its agent identity: signatures and online
+revocation.
 
 A bearer key identifies whoever presents it, so a copied key is a copied
 identity. An agent registered with an Ed25519 ``public_key`` has no bearer key
@@ -19,8 +20,12 @@ within ``MAX_LIFETIME_SECONDS``. After the original arrived it is good for none.
 This authenticates; it grants nothing. Every check that follows a bearer
 credential follows a signature too.
 
-:class:`AgentSignatureMiddleware` verifies the header before the application
-sees the request and records the agent for :func:`resolve_caller`. Without the
+:class:`AgentAuthMiddleware` verifies the header before the application
+sees the request and records the agent for :func:`resolve_caller`. It also
+refuses, for bearer and signed requests alike, a credential that was revoked
+since the registry file was read. That list is asked on every request and never
+cached, so a revocation holds for every request that arrives after it, on every
+service that shares the list. If the list cannot be read, the agent is refused. Without the
 middleware the header has no effect, and no key can replace it. This module only
 verifies; agents sign with ``mcc_client.request_signing``.
 """
@@ -35,6 +40,7 @@ from typing import Any, Mapping, Optional
 from urllib.parse import quote
 
 from .agent_identity import AgentCredentialConfigError, AgentCredentialRegistry, Resolution
+from .mandate import RevocationStatus, revocation_registry_from_env
 from .signing import canonical_bytes, verify_token
 from .trusted_time import LocalTimeSource, TimeTrustError, TrustedTimeSource
 
@@ -110,21 +116,39 @@ class AgentRequestVerifier:
         return resolution
 
 
-class AgentSignatureMiddleware:
-    """ASGI middleware. A request without the header passes through unchanged."""
+class AgentAuthMiddleware:
+    """ASGI middleware. ``verifier`` is None when no registered agent signs."""
 
-    def __init__(self, app: Any, *, verifier: AgentRequestVerifier) -> None:
+    def __init__(self, app: Any, *, registry: AgentCredentialRegistry, revocations: Any,
+                 verifier: Optional[AgentRequestVerifier] = None) -> None:
         self.app = app
+        self.registry = registry
+        self.revocations = revocations
         self.verifier = verifier
+
+    async def _refused(self, send, credential_id: str) -> bool:
+        status = await self.revocations.check(credential_id)
+        if status == RevocationStatus.ACTIVE:
+            return False
+        if status == RevocationStatus.REVOKED:
+            await _refuse(send, 403, "AGENT_CREDENTIAL_REVOKED")
+        else:
+            await _refuse(send, 503, "AGENT_REVOCATION_UNAVAILABLE")
+        return True
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         name = HEADER.lower().encode()
         values = [v for k, v in scope["headers"] if k.lower() == name]
-        if not values:
+        keys = [v for k, v in scope["headers"] if k.lower() == b"x-api-key"]
+        if not values or self.verifier is None:
+            for key in keys:
+                agent = self.registry.authenticate(key.decode("latin-1")).agent
+                if agent is not None and await self._refused(send, agent.credential_id):
+                    return None
             return await self.app(scope, receive, send)
-        if len(values) > 1 or any(k.lower() == b"x-api-key" for k, _ in scope["headers"]):
+        if len(values) > 1 or keys:
             return await _refuse(send, 401, "AGENT_CREDENTIALS_AMBIGUOUS")
         if len(values[0]) > _MAX_HEADER_BYTES:
             return await _refuse(send, 401, "AGENT_SIGNATURE_MALFORMED")
@@ -146,6 +170,8 @@ class AgentSignatureMiddleware:
         if resolution.agent is None:
             status = 403 if resolution.error == "AGENT_CREDENTIAL_REVOKED" else 401
             return await _refuse(send, status, resolution.error)
+        if await self._refused(send, resolution.agent.credential_id):
+            return None
 
         replayed = False
 
@@ -156,7 +182,7 @@ class AgentSignatureMiddleware:
             replayed = True
             return {"type": "http.request", "body": body, "more_body": False}
 
-        await self.app({**scope, _SCOPE_KEY: (self.verifier.registry, resolution.agent)},
+        await self.app({**scope, _SCOPE_KEY: (self.registry, resolution.agent)},
                        receive_again, send)
 
 
@@ -193,12 +219,11 @@ def resolve_caller(registry: AgentCredentialRegistry, scope: Mapping[str, Any], 
     return registry.resolve(api_key, tenant_id=tenant_id)
 
 
-def install_agent_signatures(app: Any, registry: Optional[AgentCredentialRegistry], *,
-                             verifier: Optional[AgentRequestVerifier] = None,
-                             env: Optional[Mapping[str, str]] = None) -> None:
-    """Accept signed requests on ``app`` for the agents of ``registry``. Called
-    wherever routes that authenticate agents are mounted; repeated calls for
-    the same registry do nothing.
+def install_agent_auth(app: Any, registry: Optional[AgentCredentialRegistry], *,
+                       env: Optional[Mapping[str, str]] = None) -> None:
+    """Check signatures and online revocation on ``app`` for the agents of
+    ``registry``. Called wherever routes that authenticate agents are mounted;
+    repeated calls for the same registry do nothing.
 
     ``MCC_REQUIRE_SIGNED_AGENTS=true`` refuses to start while a registered agent
     can still use a bearer key."""
@@ -211,21 +236,29 @@ def install_agent_signatures(app: Any, registry: Optional[AgentCredentialRegistr
         if bearer:
             raise AgentCredentialConfigError(
                 f"MCC_REQUIRE_SIGNED_AGENTS is set, but these credentials use a bearer key: {bearer}")
-    if registry is None or not registry.has_signing_credentials():
+    if registry is None or not len(registry):
         return
-    installed = getattr(app.state, "mcc_agent_signatures", None)
-    if installed is registry:
+    installed = getattr(app.state, "mcc_agent_registries", [])
+    if any(known is registry for known in installed):
         return
-    if installed is not None:
-        raise AgentCredentialConfigError("one app cannot verify signatures for two agent registries")
-    if verifier is None:
+    if installed and any(r.has_signing_credentials() for r in (registry, *installed)):
+        raise AgentCredentialConfigError(
+            "an app whose agents sign their requests cannot serve two agent registries")
+    verifier = None
+    if registry.has_signing_credentials():
         from .nonce import nonce_registry_from_env
         from .trusted_time import trusted_time_source_from_env
         verifier = AgentRequestVerifier(
             registry=registry, audience=env.get("MCC_AGENT_SIGNATURE_AUDIENCE") or "",
             nonce_registry=nonce_registry_from_env(env),
             time_source=trusted_time_source_from_env(env))
-    if verifier.registry is not registry:
-        raise AgentCredentialConfigError("the signature verifier uses another agent registry")
-    app.add_middleware(AgentSignatureMiddleware, verifier=verifier)
-    app.state.mcc_agent_signatures = registry
+    revocations = getattr(app.state, "mcc_agent_revocations", None) or agent_revocations_from_env(env)
+    app.add_middleware(AgentAuthMiddleware, registry=registry, revocations=revocations, verifier=verifier)
+    app.state.mcc_agent_registries = [*installed, registry]
+    app.state.mcc_agent_revocations = revocations       # one list, also for the operator route
+
+
+def agent_revocations_from_env(env: Optional[Mapping[str, str]] = None) -> Any:
+    """The list of agent credentials revoked online. Same backend settings as
+    mandate revocation (``MCC_REVOCATION_BACKEND``), under its own key."""
+    return revocation_registry_from_env(env, name="revoked-agents")

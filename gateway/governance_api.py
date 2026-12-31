@@ -32,7 +32,8 @@ from .agent_identity import (
 )
 from .governance_service import GovernanceService
 
-from mcc_core.agent_signature import install_agent_signatures, resolve_caller
+from mcc_core.agent_signature import install_agent_auth, resolve_caller
+from mcc_core.mandate import InMemoryRevocationRegistry
 
 
 # ---------- schemas (strict: unknown fields rejected) ----------
@@ -92,6 +93,13 @@ class RevocationStatusResponse(_Strict):
 class OkResponse(_Strict):
     ok: bool
     detail: Optional[str] = None
+
+
+class CredentialRevokeResponse(_Strict):
+    ok: bool
+    # False with the in-memory backend: only this process knows, until it restarts.
+    shared: bool
+    audited: bool
 
 
 class ApprovalCreateRequest(_Strict):
@@ -333,7 +341,7 @@ def _mount_identity(app, service, api_key, tenant_id, agent_credentials):
         raise AgentCredentialConfigError(
             "the mount's shared tenant key is also registered as a per-agent credential; "
             "give each agent its own key")
-    install_agent_signatures(app, registry)
+    install_agent_auth(app, registry)
     return registry, _identity_dep(api_key, tenant_id, registry, mode)
 
 
@@ -387,6 +395,26 @@ def mount_mandate_routes(app: FastAPI, service: GovernanceService, *, api_key: s
     @app.post("/trust/keys/{kid}/revoke", response_model=OkResponse)
     async def revoke_key(kid: str, _=Depends(require_operator)):
         return OkResponse(ok=service.trust_set.revoke_key(kid))
+
+
+    @app.post("/agents/credentials/{credential_id}/revoke", response_model=CredentialRevokeResponse)
+    async def revoke_agent_credential(credential_id: str, _=Depends(require_operator)):
+        """Refuse this agent credential from the next request on, on every
+        service sharing the revocation list. There is no undo: provision a new
+        credential. Mark it revoked in the registry file as well."""
+        if registry is None or not registry.has_credential(credential_id):
+            raise HTTPException(status_code=404, detail="UNKNOWN_AGENT_CREDENTIAL")
+        revocations = app.state.mcc_agent_revocations
+        if not await revocations.revoke(credential_id):
+            raise HTTPException(status_code=503, detail="NOT_REVOKED: the revocation list is unavailable")
+        try:                                        # never a reason to keep a credential alive
+            service.coordinator.audit.append(
+                {"kind": "agent_credential_revoked", "credential_id": credential_id})
+            audited = True
+        except Exception:  # noqa: BLE001
+            audited = False
+        return CredentialRevokeResponse(
+            ok=True, audited=audited, shared=not isinstance(revocations, InMemoryRevocationRegistry))
 
 
 def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: str,

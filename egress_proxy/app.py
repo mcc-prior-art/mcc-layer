@@ -424,11 +424,11 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
         agent_registry_from_env,
         principal_binding_error,
     )
-    from mcc_core.agent_signature import install_agent_signatures, resolve_caller
+    from mcc_core.agent_signature import install_agent_auth, resolve_caller
     identity_mode = agent_identity_mode_from_env(env)
     agent_credentials = agent_registry_from_env(env)
     egress_tenant = cfg.tenant_id
-    install_agent_signatures(application, agent_credentials, env=env)
+    install_agent_auth(application, agent_credentials, env=env)
 
     def require_api_key(request: Request, x_api_key: Optional[str] = Header(default=None)):
         if agent_credentials is not None:

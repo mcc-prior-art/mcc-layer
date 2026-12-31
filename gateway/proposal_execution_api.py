@@ -62,7 +62,7 @@ from typing import Any, Dict, Optional
 from fastapi import Depends, FastAPI, HTTPException
 
 from gateway.proposal_api import get_principal_dependency
-from mcc_core.agent_signature import install_agent_signatures
+from mcc_core.agent_signature import install_agent_auth
 from gateway.proposal_execution_service import (
     ProposalExecOutcome,
     ProposalExecStatus,
@@ -129,7 +129,7 @@ def mount_proposal_execution_routes(
     # F1b: (tenant, principal) from the credential; only the principal the
     # proposal is bound to may execute it (another's is NOT_FOUND). Shared
     # tenant keys only in explicit legacy mode. See get_principal_dependency.
-    install_agent_signatures(app, agent_credentials)
+    install_agent_auth(app, agent_credentials)
     get_principal = get_principal_dependency(tenants, agent_credentials, identity_mode)
 
     @app.post("/v1/operations/{logical_operation_id}/execute")

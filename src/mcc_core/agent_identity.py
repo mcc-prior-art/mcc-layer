@@ -235,6 +235,9 @@ class AgentCredentialRegistry:
     def has_signing_credentials(self) -> bool:
         return bool(self._signers)
 
+    def has_credential(self, credential_id: str) -> bool:
+        return any(e.credential_id == credential_id for e in self._entries())
+
     def active_bearer_credentials(self) -> list:
         return sorted(e.credential_id for e in self._by_hash.values() if e.active)
 

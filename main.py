@@ -269,7 +269,7 @@ from mcc_core.agent_identity import (  # noqa: E402
     agent_identity_mode_from_env,
     agent_registry_from_env,
 )
-from mcc_core.agent_signature import install_agent_signatures, resolve_caller  # noqa: E402
+from mcc_core.agent_signature import install_agent_auth, resolve_caller  # noqa: E402
 
 IDENTITY_MODE = agent_identity_mode_from_env(os.environ)
 AGENT_CREDENTIALS = agent_registry_from_env(os.environ)   # malformed file -> refuse to start
@@ -1095,7 +1095,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-install_agent_signatures(app, AGENT_CREDENTIALS)
+install_agent_auth(app, AGENT_CREDENTIALS)
 
 
 # ---------- API ----------
