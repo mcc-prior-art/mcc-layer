@@ -81,7 +81,7 @@ class Stack:
         self.idempotency = idempotency or InMemoryIdempotencyRegistry()
         self.velocity = velocity or InMemoryVelocityRegistry()
         self.coordinator = EnforcementCoordinator(
-            gate=self.gate, idempotency=self.idempotency, velocity=self.velocity,
+            allow_caller_time=True, gate=self.gate, idempotency=self.idempotency, velocity=self.velocity,
             audit=self.audit, velocity_limits_for=lambda action: [],
         )
 

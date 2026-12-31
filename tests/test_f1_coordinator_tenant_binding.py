@@ -51,7 +51,7 @@ def build(tmp_path, *, bind=True):
     gate = ExecutionGate(trusted_keys={dk.kid: dk.public_key()}, audience="gate",
                          nonce_registry=InMemoryNonceRegistry(), policy_hash=POLICY_HASH)
     coord = EnforcementCoordinator(
-        gate=gate, idempotency=InMemoryIdempotencyRegistry(), velocity=InMemoryVelocityRegistry(),
+        allow_caller_time=True, gate=gate, idempotency=InMemoryIdempotencyRegistry(), velocity=InMemoryVelocityRegistry(),
         audit=AuditLog(str(tmp_path / "audit.jsonl")), profiles=ProfileRegistry.default_pilot(),
         consensus_verifier=verifier, require_consensus=True, challenges=challenges,
         require_challenge=True, bind_consensus_tenant=bind)

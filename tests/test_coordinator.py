@@ -50,7 +50,7 @@ def build(tmp_path, *, limits=None, idempotency=None, velocity=None):
     )
     audit = AuditLog(str(tmp_path / "audit.jsonl"))
     coord = EnforcementCoordinator(
-        gate=gate,
+        allow_caller_time=True, gate=gate,
         idempotency=idempotency or InMemoryIdempotencyRegistry(),
         velocity=velocity or InMemoryVelocityRegistry(),
         audit=audit,

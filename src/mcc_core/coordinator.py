@@ -95,7 +95,12 @@ class EnforcementCoordinator:
         max_dispatch_staleness_seconds: Optional[float] = None,
         integrity_monitor: Optional[Any] = None,
         bind_consensus_tenant: bool = False,
+        allow_caller_time: bool = False,
     ) -> None:
+        # ``enforce(now=...)`` lets the caller choose the clock every expiry is
+        # judged by, so it is refused unless this is set. For isolated tests
+        # only; no service sets it (tests/test_gate_strict_verification.py).
+        self.allow_caller_time = allow_caller_time
         self.gate = gate
         self.idempotency = idempotency
         self.velocity = velocity
@@ -247,6 +252,11 @@ class EnforcementCoordinator:
         # fails closed (BLOCKED) rather than falling back to an unchecked
         # local clock.
         now_was_explicit = now is not None
+        if now_was_explicit and not self.allow_caller_time:
+            reason = ("CALLER_TIME_REFUSED: enforcement time comes from the trusted time source, "
+                      "not from the caller")
+            self._record(kind="actuation_rejected", action=action, reason=reason)
+            return ActuationResult(ActuationStatus.BLOCKED, reason)
         if now_was_explicit:
             trusted_now = int(now)
         else:

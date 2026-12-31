@@ -354,7 +354,7 @@ def test_governed_stack_actuator_call_counts_unaffected_by_the_optimization(tmp_
                         nonce_registry=InMemoryNonceRegistry(), policy_hash="sha256:p")
     audit = _AuditLog(str(tmp_path / "audit.jsonl"))
     coordinator = EnforcementCoordinator(
-        gate=gate, idempotency=InMemoryIdempotencyRegistry(), velocity=InMemoryVelocityRegistry(),
+        allow_caller_time=True, gate=gate, idempotency=InMemoryIdempotencyRegistry(), velocity=InMemoryVelocityRegistry(),
         audit=audit, profiles=ProfileRegistry.default_pilot(),
         velocity_limits_for=lambda action: [],
     )

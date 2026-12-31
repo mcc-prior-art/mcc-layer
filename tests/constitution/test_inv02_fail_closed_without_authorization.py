@@ -73,7 +73,7 @@ def test_idempotency_backend_unavailable_blocks_before_execution(tmp_path):
 
     stack = Stack(tmp_path)
     coordinator = EnforcementCoordinator(
-        gate=stack.gate, idempotency=RedisIdempotencyRegistry(DownDependency()),
+        allow_caller_time=True, gate=stack.gate, idempotency=RedisIdempotencyRegistry(DownDependency()),
         velocity=InMemoryVelocityRegistry(), audit=stack.audit, velocity_limits_for=lambda action: [],
     )
     token = stack.issue_allow(idempotency_key="op-1")
@@ -96,7 +96,7 @@ def test_velocity_backend_unavailable_blocks_before_execution(tmp_path):
 
     stack = Stack(tmp_path)
     coordinator = EnforcementCoordinator(
-        gate=stack.gate, idempotency=InMemoryIdempotencyRegistry(),
+        allow_caller_time=True, gate=stack.gate, idempotency=InMemoryIdempotencyRegistry(),
         velocity=RedisVelocityRegistry(DownDependency()), audit=stack.audit,
         velocity_limits_for=lambda action: [VelocityLimit(name="per-actor", window_seconds=60, max_count=100)],
     )

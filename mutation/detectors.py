@@ -71,7 +71,7 @@ def test_gate_exception_path_fails_closed():
         nonce_registry=ExplodingNonceRegistry(), policy_hash="sha256:policyhash",
     )
 
-    result = run(gate.verify(token, now=NOW))
+    result = run(gate.verify(token, action="send_payment", payload={"amount": 100}, now=NOW))
 
     assert not result.allowed
     assert "fail-closed" in result.reason.lower() or "GATE_ERROR" in result.reason
