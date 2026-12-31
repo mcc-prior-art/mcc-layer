@@ -29,6 +29,9 @@ failure is never again treated as "safe to release" — see
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
@@ -196,6 +199,14 @@ class EnforcementCoordinator:
         # behavior exactly -- zero behavior change for every existing
         # caller/test. See ``enforce()``'s first statement.
         self.integrity_monitor = integrity_monitor
+        self._restored: Optional[Any] = None      # registry already given its history
+        self._restoring: Dict[Any, asyncio.Lock] = {}
+
+    def _restore_lock(self) -> asyncio.Lock:
+        # Per event loop: an asyncio.Lock belongs to the loop that first waits on it.
+        loop = asyncio.get_running_loop()
+        self._restoring = {k: v for k, v in self._restoring.items() if k is loop}
+        return self._restoring.setdefault(loop, asyncio.Lock())
 
     def _record(self, **fields: Any) -> Optional[str]:
         try:
@@ -293,6 +304,10 @@ class EnforcementCoordinator:
         # executor invocation -- the identity is never silently generated;
         # a missing one fails closed. See docs/DURABLE_OPERATION_SAFETY.md.
         idem_key = token.get("idempotency_key")
+        if isinstance(idem_key, str) and idem_key.startswith(TRANSACTION_KEY_PREFIX):
+            reason = f"RESERVED_IDEMPOTENCY_KEY: keys may not start with {TRANSACTION_KEY_PREFIX!r}"
+            self._record(kind="actuation_rejected", action=action, reason=reason)
+            return ActuationResult(ActuationStatus.BLOCKED, reason)
         if not isinstance(idem_key, str) or not idem_key.strip():
             reason = ("MISSING_LOGICAL_OPERATION_ID: a valid, non-empty "
                       "idempotency_key is required for protected execution; fail-closed")
@@ -430,6 +445,11 @@ class EnforcementCoordinator:
         })
         idem_fence: Optional[str] = None
 
+        history_error = await self._restore_dispatches()
+        if history_error is not None:
+            self._record(kind="actuation_rejected", action=action, reason=history_error)
+            return ActuationResult(ActuationStatus.BLOCKED, history_error)
+
         # (c) atomically admit the logical operation. Structurally mandatory
         # now that idem_key is guaranteed present/non-empty above -- a
         # protected execution can never reach the executor without first
@@ -451,6 +471,22 @@ class EnforcementCoordinator:
             # is unresolved (AUTHORIZED != SAFE_TO_ACTUATE).
             return ActuationResult(ActuationStatus.BLOCKED, reason=reserved.reason)
         idem_fence = reserved.fence
+
+        # One business transaction is dispatched once, whatever idempotency key
+        # it is sent under. Without this a crashed operation (outcome UNKNOWN)
+        # could be sent again by picking a new key.
+        held = [(idem_key, idem_fence)]
+        txn_key = _transaction_key(token.get("transaction_id"), action, resource_id, actor_id)
+        if txn_key is not None:
+            txn = await self.idempotency.reserve(txn_key, tenant_id=tenant_id, binding=binding_ref)
+            if not txn.ok:
+                await self.idempotency.release(idem_key, tenant_id=tenant_id, fence=idem_fence)
+                reason = f"TRANSACTION_ALREADY_USED: {txn.reason}"
+                self._record(kind="idempotency_block", action=action, idempotency_key=idem_key,
+                             transaction_id=token.get("transaction_id"),
+                             status=txn.status.value, reason=reason)
+                return ActuationResult(ActuationStatus.BLOCKED, reason=reason)
+            held.append((txn_key, txn.fence))
 
         # (d) atomically reserve velocity / aggregate capacity.
         profile = self.profiles.for_action(action)
@@ -476,7 +512,7 @@ class EnforcementCoordinator:
                 # Pre-dispatch: no external call has been attempted, so
                 # releasing everything reserved (including the logical
                 # operation) back to an admittable state is safe.
-                await self._release(reserved_limits, descriptor, idem_key, tenant_id, idem_fence, now)
+                await self._release(reserved_limits, descriptor, held, tenant_id)
                 self._record(
                     kind="velocity_block",
                     action=action,
@@ -502,6 +538,7 @@ class EnforcementCoordinator:
             actor_id=actor_id,
             resource_id=resource_id,
             transaction_id=token.get("transaction_id"),
+            tenant_id=tenant_id,
             idempotency_key=idem_key,
             payload_hash=payload_hash,
             operation_binding=binding_ref,
@@ -514,7 +551,7 @@ class EnforcementCoordinator:
             # execution -> fail closed and release everything reserved. Still
             # pre-dispatch (the durable dispatch boundary is the NEXT step),
             # so releasing is safe -- zero actuator calls have occurred.
-            await self._release(reserved_limits, descriptor, idem_key, tenant_id, idem_fence, now)
+            await self._release(reserved_limits, descriptor, held, tenant_id)
             return ActuationResult(
                 ActuationStatus.BLOCKED, "audit-before-actuation failed; fail-closed"
             )
@@ -536,9 +573,10 @@ class EnforcementCoordinator:
             try:
                 dispatch_now = await self.time_source.now()
             except TimeTrustError as exc:
-                await self._release(reserved_limits, descriptor, idem_key, tenant_id, idem_fence, now)
+                await self._release(reserved_limits, descriptor, held, tenant_id)
                 reason = f"{exc.reason}: {exc.detail}"
-                self._record(kind="actuation_rejected", action=action, reason=reason)
+                self._record(kind="actuation_rejected", action=action, audit_ref=pre_ref,
+                                 reason=reason)
                 return ActuationResult(ActuationStatus.BLOCKED, reason)
 
             # PR #122 round 6, Finding 1: re-check the TOKEN'S OWN signed
@@ -562,22 +600,24 @@ class EnforcementCoordinator:
             # test_token_expired_before_dispatch_blocks_even_within_staleness_bound.
             exp = token.get("exp")
             if isinstance(exp, int) and dispatch_now >= exp:
-                await self._release(reserved_limits, descriptor, idem_key, tenant_id, idem_fence, now)
+                await self._release(reserved_limits, descriptor, held, tenant_id)
                 reason = (
                     f"TOKEN_EXPIRED_BEFORE_DISPATCH: token exp={exp} has passed by dispatch "
                     f"(dispatch_now={dispatch_now}), even though it was valid when the gate "
                     f"verified it (trusted_now={trusted_now}); fail-closed"
                 )
-                self._record(kind="actuation_rejected", action=action, reason=reason)
+                self._record(kind="actuation_rejected", action=action, audit_ref=pre_ref,
+                                 reason=reason)
                 return ActuationResult(ActuationStatus.BLOCKED, reason)
             nbf = token.get("nbf")
             if isinstance(nbf, int) and dispatch_now < nbf:
-                await self._release(reserved_limits, descriptor, idem_key, tenant_id, idem_fence, now)
+                await self._release(reserved_limits, descriptor, held, tenant_id)
                 reason = (
                     f"TOKEN_NOT_YET_VALID_AT_DISPATCH: token nbf={nbf} is still in the future "
                     f"at dispatch (dispatch_now={dispatch_now}); fail-closed"
                 )
-                self._record(kind="actuation_rejected", action=action, reason=reason)
+                self._record(kind="actuation_rejected", action=action, audit_ref=pre_ref,
+                                 reason=reason)
                 return ActuationResult(ActuationStatus.BLOCKED, reason)
 
             # The pre-existing elapsed-gap check: bounds real time spent in
@@ -589,13 +629,14 @@ class EnforcementCoordinator:
             if self.max_dispatch_staleness_seconds is not None:
                 staleness = dispatch_now - trusted_now
                 if staleness > self.max_dispatch_staleness_seconds:
-                    await self._release(reserved_limits, descriptor, idem_key, tenant_id, idem_fence, now)
+                    await self._release(reserved_limits, descriptor, held, tenant_id)
                     reason = (
                         f"AUTHORIZATION_STALE: {staleness}s elapsed between authorization "
                         f"(trusted_now={trusted_now}) and dispatch (dispatch_now={dispatch_now}), "
                         f"exceeding the {self.max_dispatch_staleness_seconds}s bound; fail-closed"
                     )
-                    self._record(kind="actuation_rejected", action=action, reason=reason)
+                    self._record(kind="actuation_rejected", action=action, audit_ref=pre_ref,
+                                 reason=reason)
                     return ActuationResult(ActuationStatus.BLOCKED, reason)
 
         # (f) durably commit dispatch ownership -- THE point of no return.
@@ -605,11 +646,18 @@ class EnforcementCoordinator:
         # the time any failure is observed. If this commitment itself cannot
         # be confirmed, nothing has been dispatched yet, so it is still safe
         # to release and fail closed.
-        committed = await self.idempotency.commit_dispatch(idem_key, tenant_id=tenant_id, fence=idem_fence)
+        # The transaction first: if the process dies in between, the operation
+        # key is still releasable but the transaction is already spoken for. If
+        # only the second commit fails, the transaction stays taken: too strict
+        # rather than sent twice.
+        committed = True
+        for key, fence in reversed(held):
+            committed = committed and await self.idempotency.commit_dispatch(
+                key, tenant_id=tenant_id, fence=fence)
         if not committed:
-            await self._release(reserved_limits, descriptor, idem_key, tenant_id, idem_fence, now)
+            await self._release(reserved_limits, descriptor, held, tenant_id)
             self._record(
-                kind="actuation_rejected", action=action, idempotency_key=idem_key,
+                kind="actuation_rejected", action=action, idempotency_key=idem_key, audit_ref=pre_ref,
                 reason="durable dispatch ownership commit failed; fail-closed",
             )
             return ActuationResult(
@@ -625,7 +673,8 @@ class EnforcementCoordinator:
             # The operation moves to UNKNOWN -- NOT released, NOT retryable --
             # and stays there until independently verified evidence
             # (reconciliation) proves the outcome one way or the other.
-            await self.idempotency.mark_unknown(idem_key, tenant_id=tenant_id, fence=idem_fence)
+            for key, fence in held:
+                await self.idempotency.mark_unknown(key, tenant_id=tenant_id, fence=fence)
             self._record(
                 kind="actuation_unknown",
                 action=action,
@@ -644,11 +693,14 @@ class EnforcementCoordinator:
         # registry cannot durably persist that fact, the honest answer is
         # UNKNOWN (never a false EXECUTED, and never retry-eligible either).
         result_ref = hash_document({"execution": _safe_execution_marker(execution)})
-        finalized = await self.idempotency.mark_executed(
-            idem_key, tenant_id=tenant_id, fence=idem_fence, binding=binding_ref, result_ref=result_ref,
-        )
+        finalized = True
+        for key, fence in held:
+            finalized = await self.idempotency.mark_executed(
+                key, tenant_id=tenant_id, fence=fence, binding=binding_ref, result_ref=result_ref,
+            ) and finalized
         if not finalized:
-            await self.idempotency.mark_unknown(idem_key, tenant_id=tenant_id, fence=idem_fence)
+            for key, fence in held:
+                await self.idempotency.mark_unknown(key, tenant_id=tenant_id, fence=fence)
             self._record(
                 kind="actuation_unknown",
                 action=action,
@@ -675,18 +727,16 @@ class EnforcementCoordinator:
             audit_ref=pre_ref, execution=execution,
         )
 
-    async def _release(self, limits, descriptor, idem_key, tenant_id, idem_fence, now) -> None:
+    async def _release(self, limits, descriptor, held, tenant_id) -> None:
         """Release capacity reserved so far. Only ever called BEFORE the
         durable dispatch boundary (step f) -- releasing the logical
         operation here is safe because no external call could have been
         attempted yet.
 
-        ``now`` (the outer, caller-supplied/raw ``enforce()`` parameter) is
-        accepted for call-site compatibility but deliberately UNUSED for
-        velocity release below: each ``limits`` entry already carries the
-        EXACT ``now`` ITS OWN reservation was stored under (see
-        ``VelocityOutcome.now``), which is what must be passed back to
-        correctly correlate the release. Reusing the outer ``now`` instead
+        Each ``limits`` entry carries the EXACT ``now`` ITS OWN reservation
+        was stored under (see ``VelocityOutcome.now``), which is what must be
+        passed back to correctly correlate the release. Reusing the outer
+        ``enforce()`` parameter ``now`` instead
         (always ``None`` in production, independently re-resolved by each
         registry call) silently failed to release anything -- see
         ``tests/test_velocity.py``'s and
@@ -694,8 +744,77 @@ class EnforcementCoordinator:
         """
         for limit, limit_now in limits:
             await self.velocity.release(limit, descriptor, now=limit_now)
-        if idem_fence is not None:
-            await self.idempotency.release(idem_key, tenant_id=tenant_id, fence=idem_fence)
+        for key, fence in held:
+            if fence is not None:
+                await self.idempotency.release(key, tenant_id=tenant_id, fence=fence)
+
+    async def _restore_dispatches(self) -> Optional[str]:
+        """Give an empty in-memory idempotency registry the dispatches recorded
+        in the audit chain, so a restart does not make executed operations
+        executable again. Runs once per registry instance; returns the reason
+        when the chain cannot be trusted."""
+        registry = self.idempotency
+        if registry is self._restored or not getattr(registry, "volatile", False):
+            return None
+        async with self._restore_lock():
+            if registry is self._restored:
+                return None
+            try:
+                dispatched = await asyncio.to_thread(
+                    _dispatches_in, getattr(self.audit, "path", None))
+            except Exception as exc:  # noqa: BLE001 - unreadable history: fail closed
+                return f"DISPATCH_HISTORY_UNAVAILABLE: {type(exc).__name__}; fail-closed"
+            for tenant, key, binding, executed in dispatched:
+                registry.restore(key, tenant_id=tenant, binding=binding, executed=executed)
+            self._restored = registry
+        return None
+
+
+# Registry keys of business transactions. A caller's idempotency key may not
+# start with this, or it could occupy another actor's transaction.
+TRANSACTION_KEY_PREFIX = "mcc-txn:"
+
+
+def _transaction_key(transaction_id: Any, action: Any, resource_id: Any,
+                     actor_id: Any) -> Optional[str]:
+    """Registry key for one business transaction, or None without an id."""
+    if not isinstance(transaction_id, str) or not transaction_id.strip():
+        return None
+    return TRANSACTION_KEY_PREFIX + hash_document(
+        {"transaction_id": transaction_id, "action": action,
+         "resource": resource_id, "actor": actor_id})
+
+
+def _dispatches_in(path: Optional[str]) -> List[Tuple[str, str, str, bool]]:
+    """(tenant, registry key, binding, executed) for every dispatch in the audit
+    chain. One recorded before ``tenant_id`` was part of the record is skipped."""
+    if not path or not os.path.exists(path) or os.path.getsize(path) == 0:
+        return []
+    if not AuditLog.verify_chain(path):
+        raise ValueError("audit chain does not verify")
+    begun: List[Dict[str, Any]] = []
+    executed, never_sent = set(), set()
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            entry = json.loads(line) if line.strip() else {}
+            kind, ref = entry.get("kind"), entry.get("audit_ref")
+            if kind == "pre_actuation" and entry.get("tenant_id"):
+                begun.append(entry)
+            elif kind == "actuation_result":
+                executed.add(ref)
+            elif kind == "actuation_rejected" and ref:
+                never_sent.add(ref)
+    out = []
+    for e in begun:
+        if e.get("hash") in never_sent:
+            continue
+        txn = _transaction_key(e.get("transaction_id"), e.get("action"), e.get("resource_id"),
+                               e.get("actor_id"))
+        for key in (e.get("idempotency_key"), txn):
+            if key:
+                out.append((e["tenant_id"], key, e.get("operation_binding") or "",
+                            e.get("hash") in executed))
+    return out
 
 
 def _safe_execution_marker(execution: Any) -> Any:

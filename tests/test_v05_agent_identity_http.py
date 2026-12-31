@@ -310,7 +310,8 @@ def test_rotated_credentials_both_work_and_revoking_one_blocks_only_it():
     d = Deployment()
     g = d.gateway()
     assert g.execute(d.mandate(), key=KEY_A, idem="k-1").json()["status"] == "EXECUTED"
-    assert g.execute(d.mandate(), key=KEY_A2, idem="k-2").json()["status"] == "EXECUTED"
+    assert g.execute(d.mandate(), key=KEY_A2, idem="k-2",
+                     transaction_id="tx-2").json()["status"] == "EXECUTED"
     d2 = Deployment(revoke_a2=True)
     g2 = d2.gateway()
     assert g2.execute(d2.mandate(), key=KEY_A2).status_code == 403

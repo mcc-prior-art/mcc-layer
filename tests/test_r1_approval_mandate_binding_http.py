@@ -525,7 +525,7 @@ def test_standing_mandate_unaffected():
     gw = Gateway()
     m = gw.standing_mandate()
     a = gw.mandate_execute(m, idem="s-1")
-    b = gw.mandate_execute(m, idem="s-2", context=payment(amount=7500.0))
+    b = gw.mandate_execute(m, idem="s-2", transaction_id="tx-standing-2", context=payment(amount=7500.0))
     assert a["status"] == "EXECUTED" and a["decision"] == "ALLOW", a
     assert b["status"] == "EXECUTED" and b["decision"] == "CONSTRAIN", b
     assert [p["amount"] for _, p in gw.calls] == [100.0, 5000.0]

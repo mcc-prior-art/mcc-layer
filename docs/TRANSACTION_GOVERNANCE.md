@@ -56,6 +56,25 @@ A token that does not carry a given field is simply *not bound* on it (an
 authentic `None`, also under the signature, so it cannot be stripped to
 downgrade); generic actions therefore keep working.
 
+### One transaction, one dispatch
+
+A `transaction_id` names one business transaction of one tenant, actor, action
+and resource. It is dispatched **once**, whatever `idempotency_key` it is sent
+under. A second attempt gets `BLOCKED` with `TRANSACTION_ALREADY_USED`:
+
+* after success, because it would be a duplicate;
+* after a crash (outcome `UNKNOWN`), because the first attempt may have worked.
+  Reconcile it; do not resend it under a new key.
+
+An attempt that was blocked before dispatch (velocity limit, expired token,
+unwritable audit log) does not use the transaction up. Use a new
+`transaction_id` for a new transaction. Without a `transaction_id` only the
+idempotency key protects against duplicates.
+
+With the in-memory idempotency backend the coordinator restores past dispatches
+from the audit chain after a restart, and executes nothing if that chain does
+not verify. Velocity counters are not restored: use Redis where they matter.
+
 ---
 
 ## The execution order (and why it is fixed)
