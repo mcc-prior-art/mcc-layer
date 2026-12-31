@@ -35,6 +35,7 @@ backstop thread) instead of hanging CI forever — the primary mechanism is alwa
 
 from __future__ import annotations
 
+import random
 import socket
 import threading
 import time
@@ -44,53 +45,65 @@ import uvicorn
 
 __all__ = ["DemoServer", "DemoServers", "free_port"]
 
-# Ports already handed out by free_port() in this process. A demo typically asks
-# for two or three ports in a row (gateway/proxy/upstream); the kernel can return
-# the same just-closed ephemeral port twice, which would make the second
-# server's bind clash. Remembering issued ports and skipping repeats keeps every
-# port distinct without holding sockets open.
+# Ports free_port() may hand out: below every default ephemeral range (Linux
+# starts at 32768, IANA at 49152). The kernel picks ephemeral ports for OUTGOING
+# connections, so a port it had just reported as free could be taken by a client
+# socket before the server bound it.
+_PORT_RANGE = range(20000, 32000)
+
+# Ports already handed out in this process: a demo asks for two or three in a
+# row, and none may repeat.
 _issued_ports: set[int] = set()
 _issued_lock = threading.Lock()
 
 
 def free_port(host: str = "127.0.0.1") -> int:
-    """Return a distinct OS-assigned free TCP port on ``host``.
+    """Return a distinct TCP port on ``host`` that is free right now.
 
-    Binding to port 0 lets the kernel pick a currently-unused port; we read it
-    back and release the socket immediately so the caller can bind it. Using a
-    fresh ephemeral port per demo run (instead of a hardcoded one) is what keeps
-    repeated/back-to-back runs — locally and in the smoke stress harness — from
-    colliding on a port a previous run has not fully released yet. Ports already
-    returned in this process are never handed out again.
-    """
+    The port is probed with a real bind and released so the caller can bind it.
+    Chosen at random, so that processes running in parallel rarely probe the
+    same one, and never handed out twice in this process."""
     with _issued_lock:
-        for _ in range(100):
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            try:
-                s.bind((host, 0))
-                port = s.getsockname()[1]
-            finally:
-                s.close()
-            if port not in _issued_ports:
-                _issued_ports.add(port)
-                return port
-        raise RuntimeError("could not obtain a distinct free port after 100 tries")
+        for _ in range(200):
+            port = random.choice(_PORT_RANGE)
+            if port in _issued_ports:
+                continue
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                try:
+                    s.bind((host, port))
+                except OSError:
+                    continue
+            _issued_ports.add(port)
+            return port
+        raise RuntimeError("could not obtain a distinct free port after 200 tries")
 
 
 class DemoServer:
     """One embedded uvicorn server with an explicit, joinable lifecycle."""
 
     def __init__(self, app, port: int, *, host: str = "127.0.0.1",
-                 log_level: str = "error") -> None:
-        config = uvicorn.Config(app, host=host, port=port, log_level=log_level)
+                 log_level: str = "error", ssl_certfile: str | None = None) -> None:
+        config = uvicorn.Config(app, host=host, port=port, log_level=log_level,
+                                ssl_certfile=ssl_certfile)
         self.server = uvicorn.Server(config)
         # Signal handlers can only be installed on the main thread; this server
         # runs on a worker thread and is stopped via ``should_exit`` instead.
         self.server.install_signal_handlers = lambda: None
         self.host = host
         self.port = port
+        self._startup_exit: SystemExit | None = None
         self.thread = threading.Thread(
-            target=self.server.run, name=f"demo-uvicorn-{port}", daemon=True)
+            target=self._run, name=f"demo-uvicorn-{port}", daemon=True)
+
+    def _run(self) -> None:
+        try:
+            self.server.run()
+        except SystemExit as exc:
+            # Uvicorn signals a bind/startup failure with SystemExit.
+            # Transfer only pre-readiness exits to the calling thread.
+            if self.server.started:
+                raise
+            self._startup_exit = exc
 
     def start(self, *, timeout: float = 10.0) -> "DemoServer":
         """Start the server thread and block until it is ready to serve.
@@ -107,7 +120,7 @@ class DemoServer:
             if not self.thread.is_alive():
                 raise RuntimeError(
                     f"demo server on {self.host}:{self.port} failed to start "
-                    "(server thread exited before it became ready)")
+                    "(server thread exited before it became ready)") from self._startup_exit
             time.sleep(0.02)
         # Readiness timed out: tear the half-started server down, then fail loudly.
         self.stop(timeout=timeout)

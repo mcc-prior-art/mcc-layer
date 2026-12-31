@@ -130,6 +130,51 @@ is therefore tied to *execution*, not merely to re-evaluation.
    → token → gate → coordinator consumes the approval → execute.
 4. Audit records every transition and an audit-before-actuation entry.
 
+## What the operator sees, and proves it was shown
+
+`GET /approvals/{id}/review` (egress proxy: `GET /v1/approvals/{id}/review`)
+returns the full server-stored operation to the **operator** credential:
+actor, action, resource, transaction, tenant, `payload`, `constraints`, policy
+and payload hashes, creation and expiry times. It also returns `review_digest`,
+the canonical SHA-256 over exactly those fields. The agent-facing
+`GET /approvals/{id}` is unchanged and still omits the payload.
+
+The operator returns that digest when approving:
+`POST /approvals/{id}/approve` with `{"review_digest": "sha256:…"}`.
+
+* Wrong digest → **409** `REVIEW_DIGEST_MISMATCH`. Always checked when supplied.
+* No digest while review is required → **409** `REVIEW_DIGEST_REQUIRED`.
+* In both cases the request stays `PENDING` and nothing is minted.
+* `approve()` also refuses a record whose stored payload does not match its
+  stored `payload_hash`.
+
+| Env | Default | Notes |
+|---|---|---|
+| `MCC_APPROVAL_REQUIRE_REVIEW` | on in `MCC_DEPLOYMENT_MODE=enforcement` when no `AuthorityPolicy` is configured; otherwise off | cannot be turned off in that enforcement case: startup is refused |
+| `MCC_APPROVAL_MAX_TTL_SECONDS` | `3600` | ceiling on the agent-requested `ttl_seconds`; larger values are rejected, not clamped; an invalid setting refuses startup |
+| `MCC_APPROVAL_MAX_REQUESTS` / `MCC_APPROVAL_REQUEST_WINDOW_SECONDS` | `30` / `600` | requests one agent may open in any trailing window, then **429** `APPROVAL_LIMIT_EXCEEDED` with `Retry-After` and no request is created; `0` = no limit, refused in enforcement mode |
+
+The request limit counts every request opened, whatever became of it. It
+applies to the gateway and the egress proxy and is counted in the velocity
+registry: with `MCC_VELOCITY_BACKEND=memory` per process, lost on restart. If
+the registry cannot answer, no request is created (**503**). The audit chain
+gets one `approval_requests_limited` record per agent and window. Existing
+requests, approvals and executions are not affected.
+
+Approve, deny, and invalidate are written to the audit chain as
+`kind=approval_decision`. An approval is recorded (`APPROVE_AUTHORIZED`)
+**before** the state change, and if it cannot be recorded no mandate is
+minted. Deny and invalidate remove authority, so they are not blocked by an
+unavailable audit log. Records hold hashes, never the raw payload.
+
+**Limits.** The digest proves which operation the approver's client was given,
+not that a person read it. All operators share one operator key, so the audit
+record does not identify which person approved, and four-eyes approval cannot
+be enforced yet. The TypeScript `approveAsOperator` helper does not send a
+digest, so it is refused where review is required.
+
+Tests: `tests/test_approval_operator_review.py`.
+
 ## Independent authority-side policy (unattended ESCALATE)
 
 `approve(request_id)` has exactly two legitimate authority models:

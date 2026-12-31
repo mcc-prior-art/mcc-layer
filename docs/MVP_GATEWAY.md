@@ -99,55 +99,50 @@ to block. Set per deployment (`MCC_GATEWAY_MODE`) or per request (`mode`).
 
 ## 4. The interceptor — egress proxy
 
-`interceptors/egress_proxy.py`
+`egress_proxy/` (full specification: `docs/enforced-http-egress-proxy.md`)
 
 ```
-agent --HTTP--> [ MCC egress proxy ] --HTTP--> upstream
-                      |
-                      +-- map request -> (identity, action, context)
-                      +-- POST /evaluate
-                      +-- verify signed token through ExecutionGate
-                      |     (Ed25519 signature + audience + expiry +
-                      |      action/payload-hash + single-use nonce)
-                      +-- ALLOW      -> forward original body
-                      +-- CONSTRAIN  -> forward REWRITTEN body (clamped to cap)
-                      +-- DENY/ESCALATE or any error -> 403/502, upstream never reached
+agent --> POST /v1/http/execute {actor, method, url, headers, body, ...}
+              |
+              +-- canonical action: method + scheme + host + port + path +
+              |     query + governed headers + body
+              +-- authority verdict over that whole action
+              +-- signed token bound to its hash, verified by ExecutionGate
+              |     (Ed25519 signature + audience + expiry + payload hash +
+              |      single-use nonce)
+              +-- ALLOW            -> exactly that request is sent
+              +-- CONSTRAIN        -> only the clamped request is sent
+              +-- DENY / ESCALATE  -> nothing is sent
 ```
 
-Drop-in: point the agent's `HTTP_PROXY` / base URL at MCC. Client code is not
-touched; interception happens on the network. Identity arrives via
-`X-MCC-Identity` (in production: mTLS client cert / signed workload identity).
-The governing logic (`ActionMapper`, `EgressGovernor`) is socket-free and
-unit-tested; the forwarding layer is thin.
+- The caller authenticates with its OWN registered credential (`X-API-Key`);
+  `actor` must equal that principal (`docs/AGENT_IDENTITY.md`, F1b).
+- An empty host allow-list denies every host.
+- A query parameter whose name is not in `MCC_EGRESS_ALLOWED_QUERY_PARAMS` is
+  denied; by default none is allowed. URL paths and JSON body fields have lists
+  too, required in enforcement mode. The lists cover names, not values.
+- The proxy only owns the path if the network leaves the agent no other way
+  out. `docs/enforced-http-egress-proxy.md` describes the deployment and its
+  limits.
 
-**The token is enforced, not trusted.** On the inline path the proxy does not
-act on the gateway's word — it verifies the Ed25519-signed decision token
-through `ExecutionGate` before forwarding: signature against the gateway's
-trusted key, audience, expiry, the action/payload-hash binding, and a
-single-use nonce (replay protection). The proxy keys its gate from the
-gateway's `/health` at startup. If the token does not verify, or no gate is
-configured, the request is blocked — fail-closed.
+**Removed: the first MVP interceptor** (`interceptors/egress_proxy.py`). It
+mapped a request to an action name and governed only the JSON body. The
+destination host, the query string and the method were not part of the
+decision, the token or the audit record: with a wildcard route, one `ALLOW`
+covered the same body sent to any host the caller named in `X-MCC-Target`.
+The egress proxy above binds all of them. There is no compatibility shim: a
+deployment that ran `uvicorn interceptors.egress_proxy:app` must move to the
+egress proxy, whose request format is different.
 
-**CONSTRAIN actually rewrites the request.** When a mandate caps `amount` at
-5000 and the agent asks for 99000, the gateway clamps the body to
-`{"amount": 5000}`, signs the token over the *clamped* body, and returns it as
-`forward_context`. The proxy forwards exactly that — so the gate's payload-hash
-check and the upstream both see 5000. CONSTRAIN is enforcement, not a header.
-
-### Run the end-to-end demo / smoke test
+### Run the end-to-end demos
 
 ```bash
-python examples/egress_proxy_demo.py
+python examples/enforced_egress_agent.py          # four verdicts, replay, tamper, no bypass
+python examples/transaction_governance_demo.py    # once-only execution, cumulative ceiling
 ```
 
-Starts a real upstream, gateway (inline), and proxy on loopback and drives
-four requests through. It **asserts** the outcomes and exits non-zero on any
-miss, so it doubles as the CI smoke test (`smoke` job in
-`.github/workflows/mcc-runtime-ci.yml`):
-
-- ALLOW → reaches upstream
-- CONSTRAIN → reaches upstream with the body **rewritten** to the cap (5000)
-- DENY / ESCALATE → blocked at the proxy; upstream never sees them
+Both assert their outcomes, exit non-zero on any miss, and run in the `smoke`
+CI job.
 
 ---
 
@@ -221,11 +216,7 @@ miss, so it doubles as the CI smoke test (`smoke` job in
 
   This is not encoding: a Starlette receiver decodes `%2F` back into `/`. The
   egress proxy (`/v1/http/execute`) is unaffected: its action is the fixed
-  `http.egress`, and its URL is the governed, SSRF-checked object itself. The
-  MVP interceptor (§4) maps the request path *to* an action through
-  operator-configured `Route` globs; it never builds a URL from an action.
-  Note that an `fnmatch` `*` in such a glob also matches `/`. That is tracked
-  separately and not changed by R4.
+  `http.egress`, and its URL is the governed, SSRF-checked object itself.
 - **Replay protection backend is selectable.** The proxy's `ExecutionGate`
   picks its nonce registry from the environment (`nonce_registry_from_env`):
   `MCC_NONCE_BACKEND=memory` (default) uses the single-process
@@ -235,12 +226,8 @@ miss, so it doubles as the CI smoke test (`smoke` job in
   deployments must select Redis — the registry never silently falls back from
   Redis to in-memory, and an unreachable Redis fails closed (denied), it does
   not downgrade. See `RUNTIME_DEPLOYMENT.md` → *Nonce replay protection*.
-- **HTTPS interception** requires the proxy to terminate TLS (the agent trusts
-  the proxy CA) or be given absolute-form requests. The MVP targets HTTP and
-  TLS-terminating deployments.
-- **Observe mode is deliberately non-enforcing.** In observe the proxy is
-  transparent: it forwards the original request unchanged and never blocks,
-  even on a gateway error. The fail-closed guarantee is an *inline*-mode
-  property; observe exists to build the audit record in shadow first.
+- **Observe mode does not enforce.** The gateway computes and records the
+  verdict and returns `enforce=false`; what happens to the request is up to
+  the caller. The egress proxy has no observe mode: it always enforces.
 - **Pilot mandates are hardcoded.** Intentional for one client; needs a
   verifiable mandate store (each mandate itself signed) before multi-tenant.

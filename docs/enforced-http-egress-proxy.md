@@ -149,6 +149,57 @@ the hash and is denied. A CONSTRAIN clamp rewrites a `body.<key>` value, yieldin
 a new hash that re-canonicalizes identically to the resubmitted clamped request
 (there is no stale body hash to diverge).
 
+The query is stored as decoded pairs. The executor percent-encodes them again
+when it rebuilds the URL, so an encoded `&`, `=` or `#` inside a value cannot
+become a separate parameter. The rebuilt URL must canonicalize back to the
+authorized action; otherwise the request is refused before any connection.
+
+**What a request may carry.** Three deployment lists, checked before the mandate
+and for every identity. A request outside a list is `DENY`, never `ESCALATE`.
+
+| `MCC_EGRESS_…` | Not set | Set but empty | Error code |
+|---|---|---|---|
+| `ALLOWED_QUERY_PARAMS`: query parameter names | none allowed | none allowed | `QUERY_NOT_ALLOWED` |
+| `ALLOWED_PATHS`: URL paths | **any**; refused in enforcement mode | none allowed | `PATH_NOT_ALLOWED` |
+| `ALLOWED_BODY_FIELDS`: top-level JSON body fields | **any**; refused in enforcement mode | only an empty body | `BODY_NOT_ALLOWED` |
+
+- Names and paths are exact and case-sensitive, separated by commas.
+- In a path, `*` stands for exactly one whole segment
+  (`/campaigns/*/budget`). The segment may contain letters, digits and
+  `._~@:+,=-`. Percent-encoding, `;`, `.` and `..` never match, because servers
+  decode and normalize them differently. An unsupported pattern refuses startup.
+- With `ALLOWED_BODY_FIELDS` set, a body that is not a JSON object is denied.
+- The path list applies to every allowed host and method.
+- The lists cover names, **not values**: `MCC_EGRESS_MAX_AMOUNT` limits
+  `body.amount` only, and a nested object under a listed field is not inspected.
+  Do not list a parameter or field that the upstream treats as a second amount,
+  a recipient or a command.
+
+### Refusal limit
+
+One principal may collect `MCC_EGRESS_MAX_REFUSALS` (30) refusals in any
+`MCC_EGRESS_REFUSAL_WINDOW_SECONDS` (60). After that every request from it gets
+HTTP 429 `REFUSAL_LIMIT_EXCEEDED` with `Retry-After`, **valid requests
+included**, until old refusals leave the window. Nothing is evaluated, no
+approval or challenge is consumed.
+
+- Counted: outcomes `DENY` and `INVALID_REQUEST`. Not counted: executed
+  requests, `ESCALATE`, consensus rounds, upstream and dependency failures, and
+  requests stopped before the service (authentication, malformed schema or
+  correlation id).
+- `ESCALATE` has its own limit on approval requests
+  (`MCC_APPROVAL_MAX_REQUESTS`, `docs/ESCALATE_APPROVAL.md`). An answer refused
+  by that limit is a `DENY` and counts here.
+- Requests in flight hold a slot, so the limit also bounds how many requests
+  one principal can have in flight. Set it above the real concurrency.
+- The audit chain gets one `egress_request_refused` record per window for the
+  limit, not one per blocked request. `mcc_refusal_limited_total` counts all.
+- The count lives in the velocity registry: with `MCC_VELOCITY_BACKEND=memory`
+  it is per process and is lost on restart. If Redis is unavailable the proxy
+  answers 503 and executes nothing.
+- With `MCC_AGENT_IDENTITY_MODE=legacy-shared-key` the principal is not proven,
+  so one key holder can use up another's limit.
+
 -----
 
 ## SSRF model
@@ -176,6 +227,15 @@ DNS-rebinding window):
 
 ## Header & credential model
 
+- **caller identity (F1b):** `X-API-Key` must be a registered per-agent
+  credential of the proxy's tenant (`MCC_AGENT_CREDENTIALS_CONFIG`, hashes
+  only; `MCC_EGRESS_TENANT_ID`). The request's `actor` must equal that
+  principal (403 `AGENT_PRINCIPAL_MISMATCH`); the service key
+  (`MCC_EGRESS_API_KEY`) asserts no actor in strict mode (403
+  `AGENT_IDENTITY_REQUIRED`); an approval is executable only by the actor it
+  was requested for. Refused before any proposal, approval use, reservation,
+  audit record or outbound call. See `docs/AGENT_IDENTITY.md`, F1b;
+
 - hop-by-hop headers (`connection`, `keep-alive`, `te`, `trailer`,
   `transfer-encoding`, `upgrade`) and `host`/`content-length` are stripped;
   proxy-auth headers from the caller are dropped; `Host` is set from the
@@ -191,6 +251,30 @@ DNS-rebinding window):
   caller-supplied authorization header is forwarded unless explicitly governed.
   Secrets are never logged, never placed in audit payloads, and never returned in
   errors.
+
+-----
+
+## What the audit chain records
+
+| Event | `kind` |
+|---|---|
+| Decision that executes nothing: policy `DENY`, `ESCALATE`, `CONSTRAIN` awaiting fresh consensus, missing consensus, runtime error | `decision_not_executed` |
+| Refused before policy: malformed action, destination rejected by the SSRF policy | `egress_request_refused` |
+| Refused by the EnforcementCoordinator (token, nonce, consensus, approval, idempotency, velocity) | the coordinator's own records |
+| About to execute / executed | `pre_actuation`, then the coordinator's outcome and `egress_execution` |
+
+The first two carry the actor, resource and operation ids, host, method, a
+stable error code and the policy hash; the first also carries the payload hash.
+They contain **no path, query, header or body value**, because the chain cannot
+be erased. Ids are written as the caller sent them: do not put personal data in
+them.
+
+If the record cannot be written, a refusal stays a refusal, and an `ESCALATE` or
+`CONSTRAIN` becomes a 503 without an approval request or a new challenge.
+
+Not recorded: requests refused before a proposal exists (missing or wrong
+credential, `actor` not the authenticated principal, schema errors), and the
+`CONSENSUS_REQUIRED` answer, which is a challenge and not a decision.
 
 -----
 

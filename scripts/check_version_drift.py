@@ -33,7 +33,6 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_FILES = [
     "main.py",
     "gateway/app.py",
-    "interceptors/egress_proxy.py",
 ]
 
 # A hardcoded version literal in a `version=` assignment, e.g. version="1.2.0-x".

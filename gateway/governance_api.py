@@ -15,11 +15,21 @@ Mandate routes are mounted here; approval routes are added by
 from __future__ import annotations
 
 import os
+import secrets
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from .agent_identity import (
+    AGENT_IDENTITY_LEGACY,
+    AGENT_IDENTITY_STRICT,
+    AgentCredentialConfigError,
+    AgentCredentialRegistry,
+    AgentIdentityError,
+    agent_identity_mode_from_env,
+    evaluate_identity_error,
+)
 from .governance_service import GovernanceService
 
 
@@ -114,6 +124,32 @@ class ApprovalStatusResponse(_Strict):
     expires_at: int
 
 
+class ApprovalReviewResponse(_Strict):
+    """Operator-only: everything the approval would authorize."""
+    schema_: str = Field(alias="schema")
+    request_id: str
+    state: str
+    tenant_id: Optional[str] = None
+    actor: str
+    action: str
+    action_hash: str
+    resource: Optional[str] = None
+    transaction_id: Optional[str] = None
+    policy_hash: Optional[str] = None
+    payload: Dict[str, Any]
+    payload_hash: Optional[str] = None
+    constraints: Dict[str, Any]
+    created_at: int
+    expires_at: int
+    review_digest: str
+
+
+class ApprovalApproveRequest(_Strict):
+    # The review_digest returned by GET /approvals/{id}/review. Always checked
+    # when present; mandatory when the server requires review.
+    review_digest: Optional[str] = None
+
+
 class ApprovalDecisionResponse(_Strict):
     request_id: str
     state: str
@@ -180,15 +216,24 @@ class ChallengeCreateResponse(_Strict):
     resource: Optional[str] = None
     payload_hash: str
     policy_hash: Optional[str] = None
+    # F1: the server-resolved tenant and authenticated principal the challenge
+    # is bound to; evaluators sign votes for exactly this tenant.
+    tenant_id: Optional[str] = None
+    principal_id: Optional[str] = None
     issued_at: int
     expires_at: int
 
 
 # ---------- auth boundaries ----------
 
-def _auth_deps(api_key: str, operator_key: Optional[str], tenant_id: str):
+def _auth_deps(api_key: str, operator_key: Optional[str], tenant_id: str, agent_credentials=None):
     def require_agent(x_api_key: str = Header(...)) -> str:
-        if x_api_key != api_key:
+        # Non-identity agent routes: the mount's shared tenant key, or any
+        # registered, active per-agent credential OF THIS TENANT (V05).
+        if agent_credentials is not None and agent_credentials.resolve(
+                x_api_key, tenant_id=tenant_id).agent is not None:
+            return tenant_id
+        if not secrets.compare_digest(str(x_api_key), str(api_key)):
             raise HTTPException(status_code=401, detail="INVALID_API_KEY")
         # PR #105: the trusted tenant/security-domain identity for THIS
         # gateway instance's agent credential -- resolved server-side at
@@ -208,9 +253,88 @@ def _auth_deps(api_key: str, operator_key: Optional[str], tenant_id: str):
     return require_agent, require_operator
 
 
+def _identity_dep(api_key: str, tenant_id: str, agent_credentials, mode: str):
+    """V05 (part 2): authentication for IDENTITY routes (mandate execution,
+    approval creation, approval execution). Returns ``(tenant_id, agent)``,
+    where ``agent`` is the trusted AuthenticatedAgent resolved from a
+    registered credential -- never from the body, a mandate, or any header
+    other than X-API-Key. Fail closed:
+
+    * registered + active + this tenant  -> the agent
+    * registered but revoked             -> 403 AGENT_CREDENTIAL_REVOKED
+    * registered for another tenant      -> 403 AGENT_CREDENTIAL_WRONG_TENANT
+    * the mount's shared tenant key      -> 403 AGENT_IDENTITY_REQUIRED
+      (strict); ``(tenant, None)`` only in explicit legacy-shared-key mode
+    * anything else                      -> 401 INVALID_API_KEY
+    """
+    def require_identity(x_api_key: str = Header(...)):
+        if agent_credentials is not None:
+            res = agent_credentials.resolve(x_api_key, tenant_id=tenant_id)
+            if res.agent is not None:
+                return tenant_id, res.agent
+            if res.error in ("AGENT_CREDENTIAL_REVOKED", "AGENT_CREDENTIAL_WRONG_TENANT"):
+                raise HTTPException(status_code=403, detail=res.error)
+        if secrets.compare_digest(str(x_api_key), str(api_key)):
+            if mode == AGENT_IDENTITY_LEGACY:
+                return tenant_id, None
+            raise HTTPException(status_code=403, detail=(
+                "AGENT_IDENTITY_REQUIRED: the shared tenant credential cannot assert an "
+                "agent identity; use a registered per-agent credential"))
+        raise HTTPException(status_code=401, detail="INVALID_API_KEY")
+
+    return require_identity
+
+
+def evaluate_caller_dep(api_key: str, tenant_id: str, agent_credentials):
+    """F1: authentication for decision routes (``POST /evaluate``). Returns
+    ``(tenant_id, agent)``: the trusted AuthenticatedAgent for a registered,
+    active credential of this tenant, or ``(tenant_id, None)`` for the
+    mount's shared tenant (service) key. A revoked / other-tenant credential
+    is 403; anything else 401. Pair with :func:`enforce_evaluate_identity`."""
+    def evaluate_caller(x_api_key: str = Header(...)):
+        if agent_credentials is not None:
+            res = agent_credentials.resolve(x_api_key, tenant_id=tenant_id)
+            if res.agent is not None:
+                return tenant_id, res.agent
+            if res.error in ("AGENT_CREDENTIAL_REVOKED", "AGENT_CREDENTIAL_WRONG_TENANT"):
+                raise HTTPException(status_code=403, detail=res.error)
+        if secrets.compare_digest(str(x_api_key), str(api_key)):
+            return tenant_id, None
+        raise HTTPException(status_code=401, detail="INVALID_API_KEY")
+
+    return evaluate_caller
+
+
+def enforce_evaluate_identity(caller, *, identity, actor_id, mode, agent_credentials) -> None:
+    """F1: refuse (403) a decision request naming an identity the caller may
+    not evaluate as -- BEFORE any authority evaluation, audit record or token
+    (see :func:`gateway.agent_identity.evaluate_identity_error`)."""
+    tenant, agent = caller
+    err = evaluate_identity_error(agent, tenant_id=tenant, identities=(identity, actor_id),
+                                  mode=mode, registry=agent_credentials)
+    if err is not None:
+        raise HTTPException(status_code=403, detail=err)
+
+
+def _mount_identity(service, api_key, tenant_id, agent_credentials):
+    registry = agent_credentials if agent_credentials is not None else getattr(
+        service, "agent_credentials", None)
+    mode = getattr(service, "agent_identity_mode", AGENT_IDENTITY_STRICT)
+    if registry is not None and registry.resolve(api_key, tenant_id=tenant_id).error \
+            != "AGENT_CREDENTIAL_UNKNOWN":
+        # V05: one secret must not mean both "any agent of this tenant" and
+        # "this particular agent". Ambiguous configuration fails closed.
+        raise AgentCredentialConfigError(
+            "the mount's shared tenant key is also registered as a per-agent credential; "
+            "give each agent its own key")
+    return registry, _identity_dep(api_key, tenant_id, registry, mode)
+
+
 def mount_mandate_routes(app: FastAPI, service: GovernanceService, *, api_key: str,
-                         operator_key: Optional[str], tenant_id: str = "pilot") -> None:
-    require_agent, require_operator = _auth_deps(api_key, operator_key, tenant_id)
+                         operator_key: Optional[str], tenant_id: str = "pilot",
+                         agent_credentials=None) -> None:
+    registry, require_identity = _mount_identity(service, api_key, tenant_id, agent_credentials)
+    require_agent, require_operator = _auth_deps(api_key, operator_key, tenant_id, registry)
 
     @app.post("/mandates/verify", response_model=MandateVerifyResponse)
     async def verify_mandate(req: MandateVerifyRequest, _=Depends(require_agent)):
@@ -223,11 +347,13 @@ def mount_mandate_routes(app: FastAPI, service: GovernanceService, *, api_key: s
                                      constraints=out.constraints)
 
     @app.post("/mandates/execute", response_model=ExecuteResponse)
-    async def execute_with_mandate(req: MandateExecuteRequest, tenant: str = Depends(require_agent)):
+    async def execute_with_mandate(req: MandateExecuteRequest, ident=Depends(require_identity)):
+        tenant, agent = ident
         out = await service.execute_with_mandate(
             mandate=req.mandate, actor=req.actor, action=req.action, resource=req.resource,
             context=req.context, transaction_id=req.transaction_id,
             idempotency_key=req.idempotency_key, tenant_id=tenant, attestation=req.attestation,
+            agent=agent,
         )
         return ExecuteResponse(status=out.status, reason=out.reason, decision=out.decision,
                                audit_ref=out.audit_ref, execution=out.execution)
@@ -257,14 +383,17 @@ def mount_mandate_routes(app: FastAPI, service: GovernanceService, *, api_key: s
 
 
 def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: str,
-                          operator_key: Optional[str], tenant_id: str = "pilot") -> None:
+                          operator_key: Optional[str], tenant_id: str = "pilot",
+                          agent_credentials=None) -> None:
     """ESCALATE approval endpoints. Operators approve/deny/invalidate; agents
     create requests and execute the approved single-use mandate. Human approval
     never executes — it only mints bounded authority."""
-    require_agent, require_operator = _auth_deps(api_key, operator_key, tenant_id)
+    registry, require_identity = _mount_identity(service, api_key, tenant_id, agent_credentials)
+    require_agent, require_operator = _auth_deps(api_key, operator_key, tenant_id, registry)
 
     @app.post("/approvals", response_model=ApprovalCreateResponse)
-    async def create_approval(req: ApprovalCreateRequest, tenant: str = Depends(require_agent)):
+    async def create_approval(req: ApprovalCreateRequest, ident=Depends(require_identity)):
+        tenant, agent = ident
         from mcc_core.authority import constraint_errors
         bad = constraint_errors(req.constraints)
         if bad:
@@ -275,18 +404,36 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
         if bad_action:
             # R4: a controlled rejection before any record exists.
             raise HTTPException(status_code=422, detail="INVALID_ACTION_NAME: " + bad_action)
-        out = await service.create_approval(
-            actor=req.actor, action=req.action, resource=req.resource,
-            transaction_id=req.transaction_id, policy_hash=req.policy_hash,
-            payload_hash=req.payload_hash, constraints=req.constraints,
-            ttl_seconds=req.ttl_seconds,
-            # The trusted, server-resolved tenant identity (never a request
-            # field -- see require_agent) and the exact requested payload,
-            # stored verbatim so a configured independent AuthorityPolicy can
-            # evaluate the real operation at approve()-time rather than
-            # trusting anything supplied there.
-            tenant_id=tenant, payload=req.payload,
+        from mcc_core.approvals import (
+            ApprovalLimitUnavailable,
+            ApprovalRequestLimitError,
+            ApprovalTTLError,
         )
+        try:
+            out = await service.create_approval(
+                actor=req.actor, action=req.action, resource=req.resource,
+                transaction_id=req.transaction_id, policy_hash=req.policy_hash,
+                payload_hash=req.payload_hash, constraints=req.constraints,
+                ttl_seconds=req.ttl_seconds,
+                # The trusted, server-resolved tenant identity (never a request
+                # field -- see require_agent) and the exact requested payload,
+                # stored verbatim so a configured independent AuthorityPolicy can
+                # evaluate the real operation at approve()-time rather than
+                # trusting anything supplied there.
+                tenant_id=tenant, payload=req.payload,
+                # V05: the trusted, individually authenticated agent. It may only
+                # request approval for itself.
+                agent=agent,
+            )
+        except AgentIdentityError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        except ApprovalTTLError as exc:
+            raise HTTPException(status_code=422, detail=f"INVALID_TTL: {exc}")
+        except ApprovalRequestLimitError as exc:
+            raise HTTPException(status_code=429, detail=str(exc),
+                                headers={"Retry-After": str(exc.retry_after)})
+        except ApprovalLimitUnavailable:
+            raise HTTPException(status_code=503, detail="APPROVAL_LIMIT_UNAVAILABLE")
         return ApprovalCreateResponse(**out)
 
     @app.get("/approvals/{request_id}", response_model=ApprovalStatusResponse)
@@ -296,9 +443,24 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
             raise HTTPException(status_code=404, detail="approval not found")
         return ApprovalStatusResponse(**rec)
 
+    @app.get("/approvals/{request_id}/review", response_model=ApprovalReviewResponse)
+    async def review_approval(request_id: str, _=Depends(require_operator)):
+        # Operator boundary: the view carries the raw payload, which the
+        # agent-facing status above deliberately omits.
+        view = await service.review_approval(request_id)
+        if view is None:
+            raise HTTPException(status_code=404, detail="approval not found")
+        return ApprovalReviewResponse(**view)
+
     @app.post("/approvals/{request_id}/approve", response_model=ApprovalDecisionResponse)
-    async def approve(request_id: str, _=Depends(require_operator)):
-        mandate = await service.approve(request_id)
+    async def approve(request_id: str, req: Optional[ApprovalApproveRequest] = None,
+                      _=Depends(require_operator)):
+        from mcc_core.approvals import ApprovalReviewError
+        try:
+            mandate = await service.approve(
+                request_id, review_digest=req.review_digest if req else None)
+        except ApprovalReviewError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
         if mandate is None:
             rec = await service.get_approval(request_id)
             state = rec["state"] if rec else "NOT_FOUND"
@@ -319,7 +481,8 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
 
     @app.post("/approvals/{request_id}/execute", response_model=ExecuteResponse)
     async def execute_with_approval(request_id: str, req: ApprovalExecuteRequest,
-                                    tenant: str = Depends(require_agent)):
+                                    ident=Depends(require_identity)):
+        tenant, agent = ident
         # R1 defense-in-depth: the path names the approval being exercised;
         # the presented mandate must be the one minted for exactly it. (The
         # authoritative binding is enforced in GovernanceService /
@@ -335,41 +498,57 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
             mandate=req.mandate, actor=req.actor, action=req.action, resource=req.resource,
             context=req.context, transaction_id=req.transaction_id,
             idempotency_key=req.idempotency_key, tenant_id=tenant, attestation=req.attestation,
+            agent=agent,
         )
         return ExecuteResponse(status=out.status, reason=out.reason, decision=out.decision,
                                audit_ref=out.audit_ref, execution=out.execution)
 
 
 def mount_consensus_routes(app: FastAPI, service: GovernanceService, *, api_key: str,
-                           operator_key: Optional[str], tenant_id: str = "pilot") -> None:
+                           operator_key: Optional[str], tenant_id: str = "pilot",
+                           agent_credentials=None) -> None:
     """Multi-Context Consensus endpoints: N-of-M independent signed evaluators
     must agree before a token is issued. /verify is a pure check; /execute runs
-    the one coordinator path only on consensus."""
-    require_agent, _ = _auth_deps(api_key, operator_key, tenant_id)
+    the one coordinator path only on consensus.
+
+    F1: all three are IDENTITY routes (like /mandates/execute). Each requires
+    a registered per-agent credential of this tenant whose principal equals
+    the requested ``actor``; the mount's shared tenant key grants no agent
+    identity here (403 AGENT_IDENTITY_REQUIRED in strict mode). Before F1 any
+    tenant key could name any ``actor`` and execute under consensus as that
+    agent (verified on PR #135 head 2761f4f)."""
+    _registry, require_identity = _mount_identity(service, api_key, tenant_id, agent_credentials)
 
     @app.post("/consensus/challenge", response_model=ChallengeCreateResponse)
-    async def create_challenge(req: ChallengeCreateRequest, _=Depends(require_agent)):
+    async def create_challenge(req: ChallengeCreateRequest, ident=Depends(require_identity)):
+        tenant, agent = ident
         out = await service.issue_challenge(
             action=req.action, actor=req.actor, resource=req.resource,
-            context=req.context, ttl_seconds=req.ttl_seconds)
+            context=req.context, ttl_seconds=req.ttl_seconds, tenant_id=tenant, agent=agent)
         if "error" in out:
-            raise HTTPException(status_code=409, detail=out["error"])
+            raise HTTPException(status_code=403 if out.get("identity_error") else 409,
+                                detail=out["error"])
         return ChallengeCreateResponse(**out)
 
     @app.post("/consensus/verify", response_model=ConsensusVerifyResponse)
-    async def verify_consensus(req: ConsensusVerifyRequest, _=Depends(require_agent)):
+    async def verify_consensus(req: ConsensusVerifyRequest, ident=Depends(require_identity)):
+        tenant, agent = ident
         out = await service.verify_consensus(votes=req.votes, action=req.action,
                                              context=req.context, actor=req.actor,
-                                             resource=req.resource, nonce=req.nonce)
+                                             resource=req.resource, nonce=req.nonce,
+                                             tenant_id=tenant, agent=agent)
+        if out.pop("identity_error", False):
+            raise HTTPException(status_code=403, detail=out["reason"])
         return ConsensusVerifyResponse(**out)
 
     @app.post("/consensus/execute", response_model=ExecuteResponse)
-    async def execute_with_consensus(req: ConsensusExecuteRequest, tenant: str = Depends(require_agent)):
+    async def execute_with_consensus(req: ConsensusExecuteRequest, ident=Depends(require_identity)):
+        tenant, agent = ident
         out = await service.execute_with_consensus(
             votes=req.votes, actor=req.actor, action=req.action, resource=req.resource,
             context=req.context, transaction_id=req.transaction_id,
             idempotency_key=req.idempotency_key, tenant_id=tenant, nonce=req.nonce,
-            challenge_id=req.challenge_id, attestation=req.attestation)
+            challenge_id=req.challenge_id, attestation=req.attestation, agent=agent)
         return ExecuteResponse(status=out.status, reason=out.reason, decision=out.decision,
                                audit_ref=out.audit_ref, execution=out.execution)
 
@@ -412,13 +591,17 @@ def build_governance_service(
         ProfileRegistry,
         SigningKey,
         VelocityLimit,
+        approval_max_ttl_from_env,
+        approval_request_limit_from_env,
         approval_registry_from_env,
+        approval_require_review_from_env,
         challenge_registry_from_env,
         idempotency_registry_from_env,
         nonce_registry_from_env,
         revocation_registry_from_env,
         velocity_registry_from_env,
     )
+    from mcc_core.deployment_mode import EnforcementConfigError, is_enforcement_mode
     from mcc_core.trusted_time import trusted_time_source_from_env
 
     from .pilot_policy import PILOT_VELOCITY
@@ -438,6 +621,9 @@ def build_governance_service(
     approver_kid = env.get("MCC_APPROVER_KEY_ID", "mcc-approver-1")
     if approver_path:
         approver_key = SigningKey.from_pem_file(approver_path, approver_kid)
+    elif is_enforcement_mode(env):
+        raise EnforcementConfigError(
+            ["MCC_APPROVER_SIGNING_KEY_PATH is not set (ephemeral approval signer)"])
     else:
         approver_key = SigningKey.generate(approver_kid)
     # The gateway is itself the approval issuer: trust its approver public key
@@ -468,8 +654,15 @@ def build_governance_service(
     from mcc_core import authority_policy_from_env
 
     authority_policy = authority_policy_from_env(env)
+    velocity_registry = velocity_registry_from_env(env)
     approvals = ApprovalService(approval_registry_from_env(env), approver_key,
-                                authority_policy=authority_policy, time_source=time_source)
+                                authority_policy=authority_policy, time_source=time_source,
+                                max_ttl_seconds=approval_max_ttl_from_env(env),
+                                require_review=approval_require_review_from_env(
+                                    env, has_authority_policy=authority_policy is not None),
+                                audit=audit,
+                                request_limit=approval_request_limit_from_env(env),
+                                request_limit_registry=velocity_registry)
 
     limits = {pat: [VelocityLimit.from_config(i) for i in items]
               for pat, items in PILOT_VELOCITY.items()}
@@ -517,15 +710,86 @@ def build_governance_service(
     # then identical to before PR-2. Reuses shared_nonce_registry (see above).
     pre_execution_control = _build_pre_execution_control(env, shared_nonce_registry, time_source)
 
+    # P2-A3: optional automatic audit-chain integrity verification +
+    # mandatory fail-closed enforcement. The ENTIRE subsystem -- building
+    # the monitor, running the startup verification pass, and wiring it
+    # into the coordinator/service -- is skipped unless
+    # MCC_REQUIRE_AUDIT_INTEGRITY is set, so every existing
+    # deployment/test that does not opt in gets integrity_monitor=None on
+    # both the coordinator and the service -> byte-for-byte unchanged
+    # pre-P2-A3 behavior (in particular: a freshly started, empty audit
+    # file must NEVER cause an unrelated caller's first governed action to
+    # be blocked -- that only happens once this is explicitly turned on,
+    # at which point the explicit trusted-bootstrap policy, not a default,
+    # decides it). Mirrors MCC_REQUIRE_CONSENSUS's fail-closed-at-startup
+    # convention when it IS turned on: refuses startup if the monitor
+    # cannot be built, or if the mandatory startup verification pass
+    # itself does not report HEALTHY. When enabled, that synchronous pass
+    # runs BEFORE this function returns a usable service -- no executable
+    # authority is ever issued before it completes -- and the periodic
+    # background pass is armed to start as soon as an event loop exists
+    # (this function itself runs before one does; see gateway/app.py's
+    # startup hook, which calls
+    # ``integrity_monitor.start_periodic_verification()``).
+    #
+    # In enforcement mode it is always on (audit_integrity_required).
+    require_audit_integrity = audit_integrity_required(env)
+    integrity_monitor = None
+    if require_audit_integrity:
+        integrity_monitor = _build_audit_integrity_monitor(env, audit, time_source)
+        if integrity_monitor is None:
+            raise RuntimeError(
+                "MCC_REQUIRE_AUDIT_INTEGRITY is set but the audit-integrity monitor "
+                "could not be built (check MCC_AUDIT_INTEGRITY_BACKEND / MCC_REDIS_URL); "
+                "refusing fail-open startup"
+            )
+        import asyncio
+
+        async def _run_startup_check_and_release_connections():
+            # Hardening-round Finding 2: this whole block runs before any
+            # ASGI event loop exists (build_governance_service() itself is
+            # synchronous), so this is the FIRST use of a Redis-backed
+            # registry's async client, and it happens inside a throwaway
+            # loop that asyncio.run() tears down the instant this
+            # coroutine returns. redis.asyncio connections are bound to
+            # whichever loop is running when first used; reusing them from
+            # a LATER, different loop (gateway/app.py's own startup hook
+            # running start_periodic_verification(), and every live
+            # request's current_state() call -- all on the real uvicorn
+            # loop) raises/hangs. Disconnecting here, still inside THIS
+            # SAME throwaway loop before it is torn down, makes the
+            # registry lazily establish brand-new connections, bound to
+            # whichever loop next uses it, the next time it is touched.
+            # See tests/test_audit_integrity_redis_event_loop.py (real
+            # Redis, not a mock) and
+            # AuditIntegrityMonitor.reset_connections_for_new_event_loop's
+            # own docstring.
+            state = await integrity_monitor.run_startup_verification()
+            await integrity_monitor.reset_connections_for_new_event_loop()
+            return state
+
+        startup_state = asyncio.run(_run_startup_check_and_release_connections())
+        if str(getattr(startup_state, "value", startup_state)) != "HEALTHY":
+            raise RuntimeError(
+                "audit integrity is required (MCC_REQUIRE_AUDIT_INTEGRITY, or "
+                "MCC_DEPLOYMENT_MODE=enforcement) but the startup audit-chain "
+                f"integrity verification did not report HEALTHY (got {startup_state!s}); "
+                "refusing fail-open startup. For the FIRST start with a new, empty audit "
+                "log set MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=1 once and then remove it"
+            )
+
     coordinator = EnforcementCoordinator(
         gate=gate, idempotency=idempotency_registry_from_env(env),
-        velocity=velocity_registry_from_env(env), audit=audit,
+        velocity=velocity_registry, audit=audit,
         profiles=ProfileRegistry.default_pilot(), velocity_limits_for=limits_for,
         revocation_registry=revocation, approvals=approvals,
         consensus_verifier=consensus_verifier, require_consensus=require_consensus,
         challenges=challenge_service, require_challenge=require_challenge,
         time_source=time_source,
         max_dispatch_staleness_seconds=_max_dispatch_staleness_from_env(env),
+        integrity_monitor=integrity_monitor,
+        # F1: votes + challenges re-checked against the token's signed tenant.
+        bind_consensus_tenant=True,
     )
 
     if upstream is None:
@@ -539,15 +803,25 @@ def build_governance_service(
         else:
             upstream = _httpx_upstream(base) if base else None
 
-    return GovernanceService(
+    service = GovernanceService(
         engine=engine, coordinator=coordinator, trust_set=trust_set,
         revocation_registry=revocation, approvals=approvals,
         profiles=ProfileRegistry.default_pilot(), upstream=upstream, policy_hash=policy_hash,
         consensus_verifier=consensus_verifier, challenge_service=challenge_service,
         pre_execution_control=pre_execution_control, time_source=time_source,
         delegation_verifier=delegation_verifier,
+        integrity_monitor=integrity_monitor,
         mandate_tenant_mode=_mandate_tenant_mode_from_env(env),
+        agent_identity_mode=agent_identity_mode_from_env(env),
     )
+    # V05 (part 2): the per-agent credential registry (server-side only).
+    # A malformed or ambiguous file refuses startup. Unset -> no registered
+    # agents: in strict mode every identity route then fails closed (403),
+    # while non-identity routes keep working with the shared tenant key.
+    creds_path = env.get("MCC_AGENT_CREDENTIALS_CONFIG", "").strip()
+    service.agent_credentials = (AgentCredentialRegistry.from_file(creds_path)
+                                 if creds_path else AgentCredentialRegistry())
+    return service
 
 
 def _mandate_tenant_mode_from_env(env) -> str:
@@ -562,14 +836,35 @@ def _mandate_tenant_mode_from_env(env) -> str:
 
     Any other value refuses startup (fail-closed); it is never silently
     defaulted."""
-    from mcc_core.mandate import MANDATE_TENANT_MODES, MANDATE_TENANT_STRICT
+    from mcc_core.deployment_mode import refuse_legacy_isolation
+    from mcc_core.mandate import (
+        MANDATE_TENANT_LEGACY,
+        MANDATE_TENANT_MODES,
+        MANDATE_TENANT_STRICT,
+    )
 
     raw = env.get("MCC_MANDATE_TENANT_MODE", "").strip()
     mode = raw or MANDATE_TENANT_STRICT
     if mode not in MANDATE_TENANT_MODES:
         raise ValueError(
             f"MCC_MANDATE_TENANT_MODE={raw!r} is invalid; expected one of {MANDATE_TENANT_MODES}")
+    if mode == MANDATE_TENANT_LEGACY:
+        refuse_legacy_isolation("MCC_MANDATE_TENANT_MODE", mode, env)
     return mode
+
+
+def audit_integrity_required(env) -> bool:
+    """Whether the audit-integrity control is mandatory: when asked for, and
+    always in an enforcement deployment, where switching it off is refused."""
+    from mcc_core.deployment_mode import is_enforcement_mode, refuse_development_settings
+
+    if not is_enforcement_mode(env):
+        return _env_flag(env, "MCC_REQUIRE_AUDIT_INTEGRITY")
+    if env.get("MCC_REQUIRE_AUDIT_INTEGRITY", "").strip() and not _env_flag(
+            env, "MCC_REQUIRE_AUDIT_INTEGRITY"):
+        refuse_development_settings(
+            ["MCC_REQUIRE_AUDIT_INTEGRITY is off (the audit chain would not be verified)"])
+    return True
 
 
 def _env_flag(env, name: str) -> bool:
@@ -660,6 +955,53 @@ def _build_pre_execution_control(env, nonce_registry, time_source=None):
 
     return PreExecutionControl(requirements=registry, trust_store=trust_store,
                                nonce_registry=nonce_registry, time_source=time_source)
+
+
+def _build_audit_integrity_monitor(env, audit, time_source=None):
+    """Build the optional P2-A3 ``AuditIntegrityMonitor``. Always attempted
+    (mirrors ``_build_consensus_verifier``'s "always attempt, let the
+    caller decide whether absence refuses startup" convention) -- selecting
+    ``MCC_AUDIT_INTEGRITY_BACKEND=redis`` without a usable ``MCC_REDIS_URL``
+    propagates as ``None`` here (never a silent downgrade to in-memory);
+    ``build_governance_service`` below is what turns that into a fail-closed
+    startup refusal when ``MCC_REQUIRE_AUDIT_INTEGRITY`` is set.
+    """
+    from mcc_core.audit_integrity import (
+        DEFAULT_FRESHNESS_GRACE_SECONDS,
+        DEFAULT_PERIODIC_INTERVAL_SECONDS,
+        AuditIntegrityMonitor,
+        IntegrityConfigError,
+        integrity_state_registry_from_env,
+    )
+
+    try:
+        registry = integrity_state_registry_from_env(env)
+    except IntegrityConfigError:
+        return None
+
+    def _f(key: str, default: float) -> float:
+        raw = env.get(key, "").strip()
+        if not raw:
+            return default
+        try:
+            return float(raw)
+        except ValueError as exc:
+            raise RuntimeError(f"{key}={raw!r} is not a valid number") from exc
+
+    allow_empty_bootstrap = _env_flag(env, "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP")
+    freshness_grace_seconds = _f(
+        "MCC_AUDIT_INTEGRITY_FRESHNESS_GRACE_SECONDS", DEFAULT_FRESHNESS_GRACE_SECONDS
+    )
+    periodic_interval_seconds = _f(
+        "MCC_AUDIT_INTEGRITY_INTERVAL_SECONDS", DEFAULT_PERIODIC_INTERVAL_SECONDS
+    )
+    return AuditIntegrityMonitor(
+        audit, registry,
+        allow_empty_bootstrap=allow_empty_bootstrap,
+        freshness_grace_seconds=freshness_grace_seconds,
+        periodic_interval_seconds=periodic_interval_seconds,
+        time_source=time_source,
+    )
 
 
 def _build_consensus_verifier(env):

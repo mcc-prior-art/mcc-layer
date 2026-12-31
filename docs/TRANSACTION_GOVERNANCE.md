@@ -143,5 +143,5 @@ silent fallback** to in-memory state in an enforcement deployment. A Redis
 outage at request time denies, it does not downgrade. Velocity ceilings for the
 pilot are defined in `gateway/pilot_policy.py` (`PILOT_VELOCITY`).
 
-See also `docs/MVP_GATEWAY.md` (gateway + interceptor) and
+See also `docs/MVP_GATEWAY.md` (gateway + egress proxy) and
 `RUNTIME_DEPLOYMENT.md` (operational env vars).

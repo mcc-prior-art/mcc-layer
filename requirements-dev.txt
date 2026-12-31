@@ -4,3 +4,4 @@ hypothesis>=6.0.0  # PR #71 Workstream H: property-based/stateful testing (assur
 pyyaml>=6.0  # PR #79: parse openapi/mcc-gateway.yaml for the doc/schema test
 openapi-spec-validator>=0.7  # PR #79: validate openapi/mcc-gateway.yaml against the OpenAPI 3.0 schema
 jsonschema>=4.0  # PR #82: validate pilot evidence bundles against pilot/schema/pilot_evidence.schema.json
+httpx2  # Starlette TestClient backend; runtime HTTPX remains unchanged

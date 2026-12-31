@@ -22,7 +22,6 @@ the Gateway's signing key, the trust store, or the Gate — see
 
 from __future__ import annotations
 
-import socket
 import tempfile
 import time
 from typing import Any, Dict
@@ -39,7 +38,7 @@ from gateway.governance_service import GovernanceService
 from gateway.pre_execution_control import AttestationRequirement, AttestationRequirementRegistry, PreExecutionControl
 from gateway.trust import TrustSet
 
-from examples._demo_server import DemoServer
+from examples._demo_server import DemoServer, free_port as _free_port
 
 from .mock_github_service import app as mock_github_app, reset_issues
 
@@ -55,14 +54,6 @@ SCOPE_TEMPLATE = "github:{resource}"
 EVIDENCE_TYPE = "task_assessment"
 AUTH_SECRET = "astra-demo-attester-auth-secret-0123456789"
 POLICY_HASH = "sha256:" + "a" * 64
-
-
-def _free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = int(s.getsockname()[1])
-    s.close()
-    return port
 
 
 class LocalAstraDemoStack:

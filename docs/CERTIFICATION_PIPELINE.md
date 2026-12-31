@@ -223,7 +223,7 @@ bytes directly.
 
 - This package imports **no** runtime-governance internals
   (`mcc_core.gate`, `mcc_core.authority`, `mcc_core.coordinator`,
-  `gateway`, `egress_proxy`, `interceptors`) — verified by
+  `gateway`, `egress_proxy`) — verified by
   `tests/test_mcc_certify_architecture_guards.py`. Certification is an
   assessment and artifact-issuance system built **above** the existing
   governance runtime; it never mints a Decision Token, evaluates

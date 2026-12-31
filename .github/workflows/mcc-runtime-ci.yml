@@ -681,6 +681,35 @@ jobs:
           path: artifacts/interoperability/
           if-no-files-found: warn
 
+  interop-microsoft-agent-framework:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MCC_USE_OPA: "false"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install isolated Microsoft Agent Framework dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt -r tests/interoperability/requirements-microsoft-agent-framework.txt
+          python -m pip check
+      - name: Require native workflow tests and the Microsoft matrix entry
+        run: |
+          python -m pytest -v tests/interoperability/test_framework_provenance.py::test_microsoft_agent_framework_native_workflow \
+            tests/interoperability/test_framework_provenance.py::test_microsoft_agent_framework_rejects_invalid_output \
+            'tests/interoperability/test_matrix.py::test_adapter_passes_all_common_scenarios[microsoft-agent-framework]'
+      - name: Verify shared gateway, evidence and architecture guards
+        run: python -m pytest -v tests/interoperability/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interoperability-evidence-microsoft-agent-framework
+          path: artifacts/interoperability/
+          if-no-files-found: error
+
   interop-crewai:
     # 48d — real CrewAI adapter (4/5) through the SAME shared Gateway. Installs the
     # official crewai distribution as an isolated optional dependency (heavy — it
@@ -1290,20 +1319,12 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Egress proxy end-to-end smoke (ALLOW / CONSTRAIN / DENY / ESCALATE)
-        run: |
-          # Boots upstream + gateway + egress proxy on loopback and drives the
-          # full scenario through the proxy. The script asserts ALLOW passes,
-          # CONSTRAIN rewrites the body to the mandate cap, and DENY/ESCALATE
-          # are blocked before reaching upstream — exiting non-zero on any miss.
-          python examples/egress_proxy_demo.py
-
       - name: Transaction governance end-to-end smoke (idempotency + velocity)
         run: |
-          # Boots upstream + gateway + coordinator-backed egress proxy and drives
-          # the full a-h ordering: a payment executes once, a duplicate
-          # idempotency key never executes again, and four valid payments cannot
-          # bypass the cumulative velocity ceiling. Exits non-zero on any miss.
+          # Boots upstream + gateway and drives /mandates/execute through the full
+          # a-h ordering: a payment executes once, a duplicate idempotency key
+          # never executes again, and individually valid payments cannot bypass
+          # the cumulative velocity ceiling. Exits non-zero on any miss.
           python examples/transaction_governance_demo.py
 
       - name: Governance HTTP end-to-end smoke (mandates + approvals)
@@ -1335,7 +1356,7 @@ jobs:
           # Regression guard for the embedded-server lifecycle: run every demo
           # repeatedly and fail on any non-zero exit, SIGSEGV (exit 139), or hang.
           # Deterministic and bounded (per-run timeout); no retries or masking.
-          # 5 demos x 3 = 15 sequential executions (~30s).
+          # 4 demos x 3 = 12 sequential executions (~25s).
           bash scripts/smoke_stress.sh 3
 
       - name: Validate the pilot Docker Compose configuration
@@ -1529,7 +1550,7 @@ jobs:
           # across instances (the @skipif real-Redis tests run here). pytest is a
           # dev dependency.
           pip install -r requirements-dev.txt
-          pytest tests/examples/ -q
+          pytest tests/examples/ -v
 
       - name: Attestation-aware chain replay protection survives a restart against a real Redis
         env:

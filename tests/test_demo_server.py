@@ -76,10 +76,7 @@ def test_cleanup_runs_when_scenario_raises():
 # 5: startup failure is reported clearly (bounded, explicit)
 # --------------------------------------------------------------------------
 
-# uvicorn calls sys.exit(1) inside its worker thread on a bind failure; pytest
-# surfaces that as a thread-exception warning. It is exactly the failure we
-# detect (the thread dies, start() raises) — silence only that benign warning.
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
 def test_startup_failure_is_reported_clearly():
     port = _free_port()
     holder = DemoServer(FastAPI(), port)
@@ -88,8 +85,11 @@ def test_startup_failure_is_reported_clearly():
         # A second server on the same port cannot bind; its thread exits during
         # startup and start() must fail loudly rather than hang.
         clash = DemoServer(FastAPI(), port)
-        with pytest.raises(RuntimeError, match="failed to start"):
+        with pytest.raises(RuntimeError, match="failed to start") as failure:
             clash.start(timeout=5.0)
+        assert isinstance(failure.value.__cause__, SystemExit)
+        assert failure.value.__cause__.code != 0
+        assert not clash.thread.is_alive()
     finally:
         holder.stop(timeout=5.0)
     assert _demo_threads() == []
@@ -133,6 +133,7 @@ def test_repeated_start_stop_does_not_leak_threads():
 # multi-server: a failed start in a group is still torn down
 # --------------------------------------------------------------------------
 
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
 def test_demoservers_tears_down_even_if_a_later_start_fails():
     port = _free_port()
     servers = DemoServers()
@@ -147,7 +148,7 @@ def test_demoservers_tears_down_even_if_a_later_start_fails():
 # 8/10: a representative demo script exits 0 with its assertions intact
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("script", ["egress_proxy_demo.py", "enforced_egress_agent.py"])
+@pytest.mark.parametrize("script", ["transaction_governance_demo.py", "enforced_egress_agent.py"])
 def test_demo_script_exits_zero(script):
     proc = subprocess.run(
         [sys.executable, str(ROOT / "examples" / script)],

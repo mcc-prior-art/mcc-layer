@@ -160,3 +160,51 @@ def test_voltagent_is_a_real_native_integration():
 def test_voltagent_adapter_is_registered_in_the_matrix():
     names = {a.adapter_name for a in ADAPTERS}
     assert "voltagent" in names and "generic-http" in names
+
+
+# Keep base collection unchanged. The isolated job explicitly selects the
+# Microsoft adapter's matrix node, so missing registration fails collection.
+if _adapter("microsoft-agent-framework") is not None:
+    def test_microsoft_agent_framework_native_workflow(monkeypatch):
+        from importlib.metadata import version
+
+        from agent_framework import Workflow
+        from mcc_compliance.capability_profile import validate_profile
+
+        adapter = _adapter("microsoft-agent-framework")
+        provenance = adapter.framework_provenance()
+        assert provenance["framework_version"] == version("agent-framework-core")
+        assert provenance["native_api_entrypoint"] == "agent_framework.Workflow.run"
+        assert validate_profile(adapter.capability_profile()).valid
+
+        calls = []
+        original = Workflow.run
+
+        def observe(self, channel):
+            calls.append(channel)
+            return original(self, channel)
+
+        monkeypatch.setattr(Workflow, "run", observe)
+        allow = adapter.proposal_for("ALLOW")
+        deny = adapter.proposal_for("DENY")
+        assert calls == ["email", "pager"]
+        assert allow.payload["channel"] == "email"
+        assert deny.payload["channel"] == "pager"
+        assert allow.idempotency_key != deny.idempotency_key
+        with pytest.raises(ValueError, match="Unknown"):
+            adapter.proposal_for("UNKNOWN")
+        assert len(calls) == 2
+
+    @pytest.mark.parametrize("case", ["missing", "duplicate", "changed", "unexpected"])
+    def test_microsoft_agent_framework_rejects_invalid_output(monkeypatch, case):
+        from tests.interoperability.adapters import microsoft_agent_framework as maf
+
+        async def invalid(channel):
+            intent = maf.Notification(channel)
+            return {"missing": [], "duplicate": [intent, intent],
+                    "changed": [maf.Notification("pager")],
+                    "unexpected": [{"channel": channel, "approved": True}]}[case]
+
+        monkeypatch.setattr(maf, "_run", invalid)
+        with pytest.raises(ValueError, match="one matching notification"):
+            _adapter("microsoft-agent-framework").proposal_for("ALLOW")

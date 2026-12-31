@@ -28,19 +28,31 @@ State machine:
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Any, Dict, Mapping, Optional
 
 from .authority_policy import AuthorityPolicy
 from .mandate import issue_mandate
-from .signing import SigningKey, hash_action, hash_payload
+from .profiles import VelocityDescriptor
+from .signing import SigningKey, hash_action, hash_document, hash_payload
 from .trusted_time import LocalTimeSource, TimeTrustError, TrustedTimeSource
+from .velocity import VelocityLimit
 
 DEFAULT_TTL_SECONDS = 300
+# Server-side ceiling on the validity window a requester may ask for. The
+# requested ``ttl_seconds`` comes from the proposing agent, and the approval
+# mandate inherits it, so without a ceiling the agent chose how long the
+# human's authority stays exercisable.
+DEFAULT_MAX_TTL_SECONDS = 3600
+# Approval requests one actor may open per window (see ``approval_request_limit_from_env``).
+DEFAULT_MAX_REQUESTS = 30
+DEFAULT_REQUEST_WINDOW_SECONDS = 600
+REVIEW_SCHEMA = "mcc-approval-review/1"
 DEFAULT_OP_TIMEOUT_SECONDS = 0.5
 
 
@@ -79,6 +91,57 @@ class ApprovalRecord:
 
     def is_expired(self, now: int) -> bool:
         return now >= self.expires_at
+
+
+class ApprovalTTLError(ValueError):
+    """The requested approval validity window is outside the server's bounds."""
+
+
+class ApprovalRequestLimitError(Exception):
+    """The actor opened too many approval requests in the window. No request
+    was created. ``retry_after`` is an upper bound in seconds."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__("APPROVAL_LIMIT_EXCEEDED: too many approval requests; retry later")
+        self.retry_after = retry_after
+
+
+class ApprovalLimitUnavailable(RuntimeError):
+    """The request limit could not be checked; no request was created."""
+
+
+class ApprovalReviewError(ValueError):
+    """approve() was called without, or with the wrong, review digest.
+
+    ``code`` is ``REVIEW_DIGEST_REQUIRED`` or ``REVIEW_DIGEST_MISMATCH``. The
+    request is left PENDING; nothing is minted."""
+
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+
+
+def approval_review_document(rec: ApprovalRecord) -> Dict[str, Any]:
+    """The exact operation an approver is asked to authorize.
+
+    Every immutable, authority-bearing field of the server-stored record, and
+    nothing supplied by the caller of approve(). ``state`` is deliberately not
+    part of it: it changes, the operation does not."""
+    return copy.deepcopy({
+        "schema": REVIEW_SCHEMA,
+        "request_id": rec.request_id, "tenant_id": rec.tenant_id,
+        "actor": rec.actor, "action": rec.action, "action_hash": rec.action_hash,
+        "resource": rec.resource, "transaction_id": rec.transaction_id,
+        "policy_hash": rec.policy_hash,
+        "payload": rec.payload, "payload_hash": rec.payload_hash,
+        "constraints": rec.constraints,
+        "created_at": rec.created_at, "expires_at": rec.expires_at,
+    })
+
+
+def approval_review_digest(rec: ApprovalRecord) -> str:
+    """Canonical digest of :func:`approval_review_document`."""
+    return hash_document(approval_review_document(rec))
 
 
 @dataclass(frozen=True)
@@ -382,6 +445,91 @@ class ApprovalConfigError(Exception):
     """Raised when the approval backend is misconfigured (fail-closed start)."""
 
 
+def approval_max_ttl_from_env(env: Optional[Mapping[str, str]] = None) -> int:
+    """``MCC_APPROVAL_MAX_TTL_SECONDS`` (default 3600). An unusable value
+    refuses startup; it never means "no limit"."""
+    env = os.environ if env is None else env
+    raw = env.get("MCC_APPROVAL_MAX_TTL_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_MAX_TTL_SECONDS
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ApprovalConfigError(
+            f"MCC_APPROVAL_MAX_TTL_SECONDS={raw!r} is not a positive integer")
+    return value
+
+
+def approval_request_limit(max_requests: int, window_seconds: int) -> VelocityLimit:
+    return VelocityLimit(name="approval-requests", window_seconds=window_seconds,
+                         max_count=max_requests, aggregate_by=("tenant", "actor"))
+
+
+def approval_request_limit_from_env(
+    env: Optional[Mapping[str, str]] = None,
+) -> Optional[VelocityLimit]:
+    """How many approval requests one actor may open per window.
+
+    ``MCC_APPROVAL_MAX_REQUESTS`` (default 30) in any
+    ``MCC_APPROVAL_REQUEST_WINDOW_SECONDS`` (default 600). ``0`` requests means
+    no limit (returns None) and is refused in enforcement mode."""
+    from .deployment_mode import is_enforcement_mode
+
+    env = os.environ if env is None else env
+
+    def read(name: str, default: int, minimum: int) -> int:
+        raw = env.get(name, "").strip()
+        if not raw:
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            value = -1
+        if value < minimum:
+            raise ApprovalConfigError(f"{name}={raw!r} is not an integer >= {minimum}")
+        return value
+
+    count = read("MCC_APPROVAL_MAX_REQUESTS", DEFAULT_MAX_REQUESTS, 0)
+    window = read("MCC_APPROVAL_REQUEST_WINDOW_SECONDS", DEFAULT_REQUEST_WINDOW_SECONDS, 1)
+    if count == 0:
+        if is_enforcement_mode(env):
+            raise ApprovalConfigError(
+                "MCC_APPROVAL_MAX_REQUESTS=0 (no limit) is not allowed in enforcement mode")
+        return None
+    return approval_request_limit(count, window)
+
+
+def approval_require_review_from_env(
+    env: Optional[Mapping[str, str]] = None, *, has_authority_policy: bool = False,
+) -> bool:
+    """Whether approve() must carry the review digest.
+
+    ``MCC_APPROVAL_REQUIRE_REVIEW`` sets it explicitly. Unset, it is on in
+    ``MCC_DEPLOYMENT_MODE=enforcement`` unless an independent AuthorityPolicy
+    decides on the exact stored operation. Turning it off in enforcement mode
+    with no such policy would leave a bare operator key approving an operation
+    nobody was shown, so that combination refuses startup."""
+    from .deployment_mode import is_enforcement_mode
+
+    env = os.environ if env is None else env
+    raw = env.get("MCC_APPROVAL_REQUIRE_REVIEW", "").strip().lower()
+    needed = is_enforcement_mode(env) and not has_authority_policy
+    if not raw:
+        return needed
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw not in ("0", "false", "no", "off"):
+        raise ApprovalConfigError(
+            f"MCC_APPROVAL_REQUIRE_REVIEW={raw!r} is invalid; expected a boolean")
+    if needed:
+        raise ApprovalConfigError(
+            "MCC_APPROVAL_REQUIRE_REVIEW cannot be disabled in enforcement mode "
+            "without an independent authority policy")
+    return False
+
+
 def approval_registry_from_env(env: Optional[Mapping[str, str]] = None):
     env = os.environ if env is None else env
     backend = env.get("MCC_APPROVAL_BACKEND", "memory").strip().lower()
@@ -418,11 +566,35 @@ class ApprovalService:
     def __init__(self, registry, approver_key: SigningKey, *,
                  issuer: str = "mcc/approvals", default_ttl_seconds: int = DEFAULT_TTL_SECONDS,
                  authority_policy: Optional[AuthorityPolicy] = None,
-                 time_source: Optional[TrustedTimeSource] = None) -> None:
+                 time_source: Optional[TrustedTimeSource] = None,
+                 max_ttl_seconds: int = DEFAULT_MAX_TTL_SECONDS,
+                 require_review: bool = False,
+                 audit: Optional[Any] = None,
+                 request_limit: Optional[VelocityLimit] = None,
+                 request_limit_registry: Optional[Any] = None) -> None:
+        if request_limit is not None and request_limit_registry is None:
+            raise ApprovalConfigError("request_limit needs a request_limit_registry")
+        if isinstance(max_ttl_seconds, bool) or not isinstance(max_ttl_seconds, int) \
+                or max_ttl_seconds < 1:
+            raise ApprovalConfigError(
+                f"max_ttl_seconds must be a positive integer, got {max_ttl_seconds!r}")
         self.registry = registry
         self.approver_key = approver_key
         self.issuer = issuer
-        self.default_ttl = default_ttl_seconds
+        self.max_ttl = max_ttl_seconds
+        self.default_ttl = min(default_ttl_seconds, max_ttl_seconds)
+        # When set, approve() refuses to mint unless the approver returns the
+        # digest of the operation it was shown (see ``review()``). A digest
+        # that IS supplied is always checked, whatever this flag says.
+        self.require_review = require_review
+        # Optional audit chain. When set, no approval mandate is released
+        # unless the decision was durably recorded first (audit-before-
+        # authority). Records carry digests only, never the raw payload.
+        self.audit = audit
+        # Optional ceiling on requests per actor, counted in a velocity
+        # registry. An approver flooded with requests stops reading them.
+        self.request_limit = request_limit
+        self._request_limit_registry = request_limit_registry
         # Independent authority-side policy (PROPOSAL != PERMISSION): when set,
         # ``approve()`` below REQUIRES this policy's own ALLOW before minting a
         # mandate -- the caller of approve() (an operator, attended or not)
@@ -473,10 +645,24 @@ class ApprovalService:
         # reject a name outside the action-name contract (ActionNameError, a
         # ValueError) before any record exists.
         validate_action_name(action)
+        # The validity window is requester-supplied and becomes the mandate's:
+        # refuse one outside the server's bounds, never clamp it silently.
+        if ttl_seconds is None:
+            ttl = self.default_ttl
+        elif isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int):
+            raise ApprovalTTLError("ttl_seconds must be an integer")
+        elif not 1 <= ttl_seconds <= self.max_ttl:
+            raise ApprovalTTLError(
+                f"ttl_seconds must be between 1 and {self.max_ttl}")
+        else:
+            ttl = ttl_seconds
         now = await self._resolve_now(now)
-        ttl = ttl_seconds or self.default_ttl
+        # Last check before a record exists: only a well-formed request counts.
+        await self._count_request(tenant_id=tenant_id, actor=actor)
         request_id = f"req-{uuid.uuid4().hex}"
-        canonical_payload = dict(payload or {})
+        # Deep copy: a nested value the caller still holds must not be able to
+        # change the stored operation after it was hashed.
+        canonical_payload = copy.deepcopy(dict(payload or {}))
         # Security fix (red-team finding, 2026-10-24): the stored
         # ``payload_hash`` binding MUST be computed here, server-side, from
         # the SAME trusted ``payload`` this record stores -- never trusted
@@ -509,6 +695,28 @@ class ApprovalService:
             raise RuntimeError("could not create approval request")
         return request_id
 
+    async def _count_request(self, *, tenant_id: Optional[str], actor: str) -> None:
+        limit = self.request_limit
+        if limit is None:
+            return
+        descriptor = VelocityDescriptor(dimensions={"tenant": tenant_id, "actor": actor})
+        got = await self._request_limit_registry.reserve(limit, descriptor)
+        if got.reserved:
+            return
+        if not got.breaches:        # no breach reported: the registry failed
+            raise ApprovalLimitUnavailable("approval request limit unavailable; fail-closed")
+        # One audit record per actor and window, not one per blocked request.
+        notice = replace(limit, name=limit.name + "-notice", max_count=1)
+        if self.audit is not None and (
+                await self._request_limit_registry.reserve(notice, descriptor)).reserved:
+            try:
+                self.audit.append({"kind": "approval_requests_limited", "actor_id": actor,
+                                   "tenant_id": tenant_id, "max_requests": limit.max_count,
+                                   "window_seconds": limit.window_seconds})
+            except Exception:  # noqa: BLE001 - the refusal stands either way
+                pass
+        raise ApprovalRequestLimitError(limit.window_seconds)
+
     async def get(self, request_id: str, *, now: Optional[int] = None) -> Optional[ApprovalRecord]:
         # A read/observability path, not a grant or exercise of authority:
         # if the trusted clock is unavailable, report the record as stored
@@ -521,28 +729,62 @@ class ApprovalService:
             return await self.registry.get(request_id, now=-1)
         return await self.registry.get(request_id, now=now)
 
+    async def review(self, request_id: str, *,
+                     now: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        """What an approver must see before deciding: the full server-stored
+        operation, its current state, and the ``review_digest`` that
+        ``approve()`` accepts as proof of which operation was shown.
+
+        Contains the raw payload, so the HTTP layers expose it to the operator
+        credential only. Read-only: it grants nothing."""
+        rec = await self.get(request_id, now=now)
+        if rec is None:
+            return None
+        return {**approval_review_document(rec), "state": rec.state,
+                "review_digest": approval_review_digest(rec)}
+
+    def _record(self, decision: str, request_id: str, **fields: Any) -> bool:
+        """Append one approval decision to the audit chain. True when recorded
+        or when no audit chain is configured; False when it could not be."""
+        if self.audit is None:
+            return True
+        try:
+            self.audit.append({"kind": "approval_decision", "decision": decision,
+                               "approval_id": request_id, **fields})
+            return True
+        except Exception:  # noqa: BLE001 - the caller decides how to fail closed
+            return False
+
     async def deny(self, request_id: str, *, now: Optional[int] = None) -> bool:
         try:
             now = await self._resolve_now(now)
         except TimeTrustError:
             return False
-        return await self.registry.set_state(
+        ok = await self.registry.set_state(
             request_id, expect=[ApprovalState.PENDING], to=ApprovalState.DENIED, now=now,
         )
+        if ok:
+            # Removing authority is never blocked by an unavailable audit log.
+            self._record("DENIED", request_id)
+        return ok
 
     async def invalidate(self, request_id: str, *, now: Optional[int] = None) -> bool:
         try:
             now = await self._resolve_now(now)
         except TimeTrustError:
             return False
-        return await self.registry.set_state(
+        ok = await self.registry.set_state(
             request_id,
             expect=[ApprovalState.PENDING, ApprovalState.APPROVED],
             to=ApprovalState.INVALIDATED,
             now=now,
         )
+        if ok:
+            self._record("INVALIDATED", request_id)
+        return ok
 
-    async def approve(self, request_id: str, *, now: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    async def approve(self, request_id: str, *, now: Optional[int] = None,
+                      review_digest: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Approve a PENDING request and mint a scoped, single-use, signed
         approval mandate bound to the exact operation. Returns the mandate, or
         None if the request is not approvable (expired / already decided), OR
@@ -552,7 +794,13 @@ class ApprovalService:
         which is intentional: an unattended caller must not be able to probe
         policy internals by state-machine side channel). Fails closed (None)
         if a trustworthy ``now`` cannot be established -- never mints
-        authority against an unverified clock."""
+        authority against an unverified clock.
+
+        ``review_digest`` is the digest ``review()`` returned with the
+        operation. Raises :class:`ApprovalReviewError` when it does not match
+        this record, or is absent while ``require_review`` is set; the request
+        stays PENDING. It proves which operation the approver's client was
+        given, not that a person read it."""
         try:
             now = await self._resolve_now(now)
         except TimeTrustError:
@@ -560,6 +808,22 @@ class ApprovalService:
         rec = await self.registry.get(request_id, now=now)
         if rec is None or rec.state != ApprovalState.PENDING.value or rec.is_expired(now):
             return None
+        # The stored payload is what review() shows; the stored hash is what
+        # execution is bound to. If they ever disagree, the approver would be
+        # authorizing something other than what was shown. (A legacy record
+        # with no hash at all is refused at consume(), as before.)
+        if rec.payload_hash is not None and rec.payload_hash != hash_payload(rec.payload):
+            return None
+        expected_digest = approval_review_digest(rec)
+        if review_digest is None:
+            if self.require_review:
+                raise ApprovalReviewError(
+                    "REVIEW_DIGEST_REQUIRED",
+                    "fetch the approval review and return its review_digest")
+        elif review_digest != expected_digest:
+            raise ApprovalReviewError(
+                "REVIEW_DIGEST_MISMATCH",
+                "the reviewed operation is not the one this request would authorize")
         if self.authority_policy is not None:
             # The ONLY fields consulted are the record's own server-stored,
             # authoritative values -- never anything supplied by the caller
@@ -588,9 +852,22 @@ class ApprovalService:
         from .authority import constraint_errors
         if constraint_errors(rec.constraints):
             return None
+        evidence = {
+            "tenant_id": rec.tenant_id, "actor": rec.actor, "action": rec.action,
+            "payload_hash": rec.payload_hash, "review_digest": expected_digest,
+            "review_acknowledged": review_digest is not None,
+            "authority_policy": self.authority_policy is not None,
+            "expires_at": rec.expires_at,
+        }
+        # Audit before authority: if the grant cannot be recorded, it is not
+        # made. Written before the transition, so a lost race leaves an
+        # APPROVE_AUTHORIZED record followed by APPROVE_NOT_APPLIED.
+        if not self._record("APPROVE_AUTHORIZED", request_id, **evidence):
+            return None
         if not await self.registry.set_state(
             request_id, expect=[ApprovalState.PENDING], to=ApprovalState.APPROVED, now=now,
         ):
+            self._record("APPROVE_NOT_APPLIED", request_id)
             return None
         return issue_mandate(
             self.approver_key, issuer=self.issuer, subject=rec.actor,
@@ -615,7 +892,7 @@ class ApprovalService:
     async def consume(
         self, request_id: str, *, action_hash: str, transaction_id: Optional[str],
         payload_hash: Optional[str], now: Optional[int] = None,
-        tenant_id: Optional[str] = None,
+        tenant_id: Optional[str] = None, actor_id: Optional[str] = None,
     ) -> ConsumeResult:
         """Atomically consume an APPROVED request, binding to the exact
         operation. Mismatched action/transaction/payload, replay, or a non-
@@ -644,6 +921,15 @@ class ApprovalService:
         # (never the HTTP route), keep their pre-existing behavior.
         if rec.tenant_id is not None and tenant_id is not None and rec.tenant_id != tenant_id:
             return ConsumeResult(False, "TENANT_MISMATCH: approval not for this tenant")
+        # F1b: actor binding. An approval was requested FOR ``rec.actor``; it
+        # is exercised only by a token signed for that same actor (the
+        # coordinator passes the gate-verified token's actor_id). Found by
+        # F1b on the egress runtime: a principal with no mandate executed
+        # under another principal's approved request (same transaction and
+        # payload). Checked before any state change -- the approval stays
+        # usable by its own actor.
+        if actor_id is not None and rec.actor != actor_id:
+            return ConsumeResult(False, "ACTOR_MISMATCH: approval not for this actor")
         # Bind to the exact operation before consuming (approval substitution).
         if rec.action_hash != action_hash:
             return ConsumeResult(False, "ACTION_HASH_MISMATCH: approval not for this action")

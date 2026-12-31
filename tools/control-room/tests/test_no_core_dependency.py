@@ -32,7 +32,6 @@ CORE_PACKAGES = [
     ROOT / "src" / "mcc_agent",
     ROOT / "gateway",
     ROOT / "egress_proxy",
-    ROOT / "interceptors",
     ROOT / "sdk" / "python" / "src" / "mcc_client",
 ]
 

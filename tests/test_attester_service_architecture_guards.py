@@ -48,7 +48,6 @@ GOVERNANCE_API = ROOT / "gateway" / "governance_api.py"
 RUNTIME_DIRS = [
     ROOT / "gateway",
     ROOT / "src" / "mcc_core",
-    ROOT / "interceptors",
     ROOT / "egress_proxy",
 ]
 RUNTIME_FILES = [ROOT / "main.py"]

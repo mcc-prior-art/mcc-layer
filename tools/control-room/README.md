@@ -290,7 +290,7 @@ console, or production deployment.**
 
 ## Confirmation: MCC-Core does not depend on the Control Room
 
-- `src/mcc_core/`, `gateway/`, `egress_proxy/`, and `interceptors/` contain
+- `src/mcc_core/`, `gateway/`, and `egress_proxy/` contain
   zero references to `tools/control-room` — statically enforced by
   `tools/control-room/tests/test_no_core_dependency.py`.
 - The real gateway used by this demonstration is started, and answers real

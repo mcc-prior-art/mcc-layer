@@ -9,11 +9,16 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from pydantic_settings import BaseSettings
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 def _csv(value: str) -> List[str]:
     return [v.strip().lower() for v in value.split(",") if v.strip()]
+
+
+def _names(value: str) -> List[str]:
+    return [v.strip() for v in value.split(",") if v.strip()]
 
 
 class EgressSettings(BaseSettings):
@@ -21,12 +26,30 @@ class EgressSettings(BaseSettings):
     mcc_env: str = "dev"                      # "pilot" tightens fail-closed startup
     api_key: str = "egress-demo-key"          # caller X-API-Key
     operator_api_key: str = ""                # X-Operator-Key; empty disables approvals
+    # F1b: the tenant this runtime serves; X-API-Key must be a registered
+    # per-agent credential of THIS tenant (MCC_AGENT_CREDENTIALS_CONFIG).
+    tenant_id: str = "governed-agent-demo"
 
     # Egress authority (the MCC policy the embedded runtime evaluates).
     egress_actor_mandate: str = "agent/egress"   # who holds the http.egress mandate
     allowed_hosts: str = ""                   # CSV; empty = none (deny-by-default)
     allowed_methods: str = "get,post,put,patch,delete"
+    # CSV of query parameter NAMES a request may carry (exact, case-sensitive).
+    # Empty = none: a request with any query parameter is denied. Listing a
+    # name allows any value for it; ``max_amount`` reads the JSON body only.
+    allowed_query_params: str = ""
+    # CSV of URL paths / top-level JSON body field names a request may carry.
+    # Not set (None): unrestricted, and refused in enforcement mode. Set but
+    # empty: none. See egress_proxy.runtime.EgressAuthorityModel.
+    allowed_paths: Optional[str] = None       # "/charge,/campaigns/*/budget"
+    allowed_body_fields: Optional[str] = None
     max_amount: Optional[int] = None          # CONSTRAIN cap on body.amount (if any)
+
+    # At most this many refused requests per principal in any trailing window;
+    # after that the proxy answers 429 without evaluating. 0 = no limit, and
+    # refused in enforcement mode. See egress_proxy.refusal_limit.
+    max_refusals: int = Field(default=30, ge=0)
+    refusal_window_seconds: int = Field(default=60, ge=10)
 
     # Destination safety (SSRF). Loopback/private allowed ONLY by explicit config
     # (test/dev); production keeps them off and relies on network policy.
@@ -68,11 +91,21 @@ class EgressSettings(BaseSettings):
     total_timeout_seconds: float = 8.0
     max_response_bytes: int = 1048576
 
-    class Config:
-        env_prefix = "MCC_EGRESS_"
+    model_config = SettingsConfigDict(env_prefix="MCC_EGRESS_")
 
     def allowed_hosts_list(self) -> List[str]:
         return _csv(self.allowed_hosts)
 
     def allowed_methods_list(self) -> List[str]:
         return [m.upper() for m in _csv(self.allowed_methods)]
+
+    # Parameter names, paths and field names are case-sensitive: not _csv().
+
+    def allowed_query_params_list(self) -> List[str]:
+        return _names(self.allowed_query_params)
+
+    def allowed_paths_list(self) -> Optional[List[str]]:
+        return None if self.allowed_paths is None else _names(self.allowed_paths)
+
+    def allowed_body_fields_list(self) -> Optional[List[str]]:
+        return None if self.allowed_body_fields is None else _names(self.allowed_body_fields)

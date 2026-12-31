@@ -25,11 +25,22 @@ from typing import TYPE_CHECKING, Any
 _EXPORTS: dict[str, str] = {
     # approvals
     "ApprovalConfigError": "approvals", "ApprovalRecord": "approvals",
+    "ApprovalReviewError": "approvals", "ApprovalTTLError": "approvals",
+    "ApprovalLimitUnavailable": "approvals", "ApprovalRequestLimitError": "approvals",
+    "approval_max_ttl_from_env": "approvals",
+    "approval_request_limit_from_env": "approvals",
+    "approval_require_review_from_env": "approvals",
     "ApprovalService": "approvals", "ApprovalState": "approvals",
     "ConsumeResult": "approvals", "InMemoryApprovalRegistry": "approvals",
     "RedisApprovalRegistry": "approvals", "approval_registry_from_env": "approvals",
     # audit
     "AuditLog": "audit",
+    # audit_integrity (P2-A3: automated audit-chain integrity + fail-closed enforcement)
+    "AuditIntegrityMonitor": "audit_integrity", "IntegrityBackendUnavailable": "audit_integrity",
+    "IntegrityConfigError": "audit_integrity", "IntegrityState": "audit_integrity",
+    "IntegrityStatus": "audit_integrity", "InMemoryIntegrityStateRegistry": "audit_integrity",
+    "RedisIntegrityStateRegistry": "audit_integrity", "integrity_state_registry_from_env": "audit_integrity",
+    "is_healthy": "audit_integrity",
     # authority
     "ActionPolicy": "authority", "AuthorityDecision": "authority",
     "AuthorityModel": "authority", "Mandate": "authority",
@@ -76,6 +87,7 @@ _EXPORTS: dict[str, str] = {
     "nonce_registry_from_env": "nonce",
     # deployment_mode
     "DeploymentModeConfigError": "deployment_mode",
+    "EnforcementConfigError": "deployment_mode",
     "deployment_mode_from_env": "deployment_mode",
     "is_enforcement_mode": "deployment_mode",
     # consensus
@@ -128,6 +140,13 @@ def __dir__() -> list[str]:
 
 if TYPE_CHECKING:  # help static type-checkers see the re-exported names
     from .approvals import (  # noqa: F401
+        ApprovalLimitUnavailable,
+        ApprovalRequestLimitError,
+        ApprovalReviewError,
+        ApprovalTTLError,
+        approval_max_ttl_from_env,
+        approval_request_limit_from_env,
+        approval_require_review_from_env,
         ApprovalConfigError,
         ApprovalRecord,
         ApprovalService,
@@ -138,6 +157,17 @@ if TYPE_CHECKING:  # help static type-checkers see the re-exported names
         approval_registry_from_env,
     )
     from .audit import AuditLog  # noqa: F401
+    from .audit_integrity import (  # noqa: F401
+        AuditIntegrityMonitor,
+        IntegrityBackendUnavailable,
+        IntegrityConfigError,
+        IntegrityState,
+        IntegrityStatus,
+        InMemoryIntegrityStateRegistry,
+        RedisIntegrityStateRegistry,
+        integrity_state_registry_from_env,
+        is_healthy,
+    )
     from .authority import (  # noqa: F401
         ActionPolicy,
         AuthorityDecision,
@@ -208,6 +238,7 @@ if TYPE_CHECKING:  # help static type-checkers see the re-exported names
     )
     from .deployment_mode import (  # noqa: F401
         DeploymentModeConfigError,
+        EnforcementConfigError,
         deployment_mode_from_env,
         is_enforcement_mode,
     )

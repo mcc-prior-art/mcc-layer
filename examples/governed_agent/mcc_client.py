@@ -34,7 +34,7 @@ from __future__ import annotations
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -139,7 +139,17 @@ class GovernedMCCClient:
         # existing attended-human test/demo of this client. When set, the
         # shared ``ApprovalService.approve()`` below REQUIRES its own ALLOW.
         authority_policy: Optional[Any] = None,
+        # Approval bounds: None keeps ApprovalService's own defaults.
+        approval_max_ttl_seconds: Optional[int] = None,
+        approval_require_review: bool = False,
+        # Requests one actor may open per window. None: no limit.
+        approval_request_limit: Optional[VelocityLimit] = None,
+        # Extra fields for the audit record of a decision that never reaches
+        # the coordinator: ``(proposed, reason) -> dict``. They are written to
+        # an append-only chain, so they must not carry raw request values.
+        decision_audit_details: Optional[Callable[[ProposedAction, str], Dict[str, Any]]] = None,
     ) -> None:
+        self._decision_audit_details = decision_audit_details
         self.executor = executor
         self.authority = authority or default_demo_authority()
         self.policy_hash = policy_hash
@@ -155,9 +165,14 @@ class GovernedMCCClient:
             trusted_keys={signing_key.kid: signing_key.public_key()}, audience=audience,
             nonce_registry=nonce_registry or InMemoryNonceRegistry(), policy_hash=policy_hash)
         self._velocity_limits = list(velocity_limits or [])
+        velocity_registry = velocity_registry or InMemoryVelocityRegistry()
         self.approvals = ApprovalService(
             approval_registry or InMemoryApprovalRegistry(), SigningKey.generate("mcc-demo-approver"),
-            authority_policy=authority_policy)
+            authority_policy=authority_policy, audit=self.audit,
+            require_review=approval_require_review,
+            request_limit=approval_request_limit, request_limit_registry=velocity_registry,
+            **({} if approval_max_ttl_seconds is None
+               else {"max_ttl_seconds": approval_max_ttl_seconds}))
 
         # Consensus wiring — fail closed if required but unconfigured (no silent
         # fallback to a non-consensus path).
@@ -183,7 +198,7 @@ class GovernedMCCClient:
         self.coordinator = EnforcementCoordinator(
             gate=self.gate,
             idempotency=idempotency_registry or InMemoryIdempotencyRegistry(),
-            velocity=velocity_registry or InMemoryVelocityRegistry(),
+            velocity=velocity_registry,
             audit=self.audit, profiles=ProfileRegistry(),
             velocity_limits_for=lambda action: self._velocity_limits,
             approvals=self.approvals,
@@ -284,11 +299,7 @@ class GovernedMCCClient:
             if verdict_value == "DENY":
                 return self._blocked("DENY", proposed, decision.reason)
             if verdict_value == "ESCALATE":
-                return GovernedResult(
-                    verdict="ESCALATE", executed=False, status="BLOCKED",
-                    reason=decision.reason or "approval required",
-                    proposed_payload=dict(proposed.payload), action=proposed.action,
-                    correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id)
+                return self._blocked("ESCALATE", proposed, decision.reason or "approval required")
 
             # ALLOW or CONSTRAIN -> issue token over the AUTHORIZED body and run
             # the one governed path. Consensus, when required, is enforced inside
@@ -310,13 +321,13 @@ class GovernedMCCClient:
                     # authority-constrained body and require a FRESH challenge +
                     # fresh consensus bound to it (see execute_constrained). The
                     # original payload is never executed.
-                    return GovernedResult(
+                    return self._recorded(proposed, GovernedResult(
                         verdict="CONSTRAIN", executed=False, status="RECONSENSUS_REQUIRED",
                         reason=("authority constrained the request; the original consensus does "
                                 "not authorize the constrained body — fresh consensus required"),
                         proposed_payload=dict(proposed.payload), action=proposed.action,
                         authorized_payload=dict(forward), applied_changes=list(decision.applied_changes or []),
-                        correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id)
+                        correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id))
                 token = self._issue_token(proposed, verdict, forward, decision.constraints,
                                           nonce=challenge.nonce, challenge_id=challenge.challenge_id)
                 result = await self._enforce(token, proposed.action, forward, proposed,
@@ -365,13 +376,13 @@ class GovernedMCCClient:
             if self.consensus_required:
                 if challenge is None or not votes:
                     # An approved ESCALATE still cannot execute without consensus.
-                    return GovernedResult(
+                    return self._recorded(proposed, GovernedResult(
                         verdict="ESCALATE", executed=False, status="BLOCKED",
                         reason=("consensus required: approved ESCALATE still needs a gateway "
                                 "challenge and N-of-M votes; fail-closed"),
                         proposed_payload=dict(proposed.payload), action=proposed.action,
                         correlation_id=proposed.correlation_id,
-                        transaction_id=proposed.transaction_id, approval_request_id=approval_id)
+                        transaction_id=proposed.transaction_id, approval_request_id=approval_id))
                 token = self._issue_token(
                     proposed, Verdict.ALLOW, forward, {}, approval_id=approval_id,
                     nonce=challenge.nonce, challenge_id=challenge.challenge_id)
@@ -480,12 +491,48 @@ class GovernedMCCClient:
             transaction_id=proposed.transaction_id,
         )
 
-    @staticmethod
-    def _blocked(verdict, proposed, reason) -> GovernedResult:
-        return GovernedResult(
+    def _blocked(self, verdict, proposed, reason) -> GovernedResult:
+        return self._recorded(proposed, GovernedResult(
             verdict=verdict, executed=False, status="BLOCKED", reason=reason,
             proposed_payload=dict(proposed.payload), action=proposed.action,
-            correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id)
+            correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id))
+
+    def _recorded(self, proposed: ProposedAction, result: GovernedResult) -> GovernedResult:
+        """Append the audit record of a decision made BEFORE the coordinator
+        (which records its own). Only identifiers and the payload hash are
+        written: ``result.reason`` may quote request values, and the chain is
+        append-only, so it is left out.
+
+        If the record cannot be written, a refusal stays a refusal. An
+        ESCALATE or CONSTRAIN, which would let the operation continue, becomes
+        a non-executing ERROR."""
+        try:
+            try:
+                payload_hash = hash_payload(proposed.payload)
+            except Exception:  # noqa: BLE001 - an unhashable payload is still recorded
+                payload_hash = None
+            details = (self._decision_audit_details(proposed, result.reason)
+                       if self._decision_audit_details else {})
+            entry = self.audit.append({
+                **details,
+                "kind": "decision_not_executed", "decision": result.verdict,
+                "status": result.status, "action": proposed.action,
+                "actor_id": proposed.actor, "resource_id": proposed.resource,
+                "transaction_id": proposed.transaction_id,
+                "idempotency_key": proposed.idempotency_key,
+                "correlation_id": proposed.correlation_id,
+                "approval_id": result.approval_request_id,
+                "tenant_id": self.tenant_id, "payload_hash": payload_hash,
+                "policy_hash": self.policy_hash})
+            return replace(result, audit_ref=entry["hash"])
+        except Exception:  # noqa: BLE001
+            if result.verdict not in ("ESCALATE", "CONSTRAIN"):
+                return result
+            return GovernedResult(
+                verdict="ERROR", executed=False, status="BLOCKED",
+                reason="decision audit failed; fail-closed",
+                proposed_payload=dict(proposed.payload), action=proposed.action,
+                correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id)
 
 
 class OperatorConsole:
@@ -513,10 +560,17 @@ class OperatorConsole:
     def __init__(self, client: "GovernedMCCClient") -> None:
         self._approvals = client.approvals
 
-    async def approve(self, approval_id: str) -> bool:
+    async def review(self, approval_id: str) -> Optional[Dict[str, Any]]:
+        """Operator action: the exact stored operation and its review_digest."""
+        return await self._approvals.review(approval_id)
+
+    async def approve(self, approval_id: str, *,
+                      review_digest: Optional[str] = None) -> bool:
         """Operator action: grant a pending approval (mints a single-use,
-        signed approval mandate inside the ApprovalService)."""
-        return await self._approvals.approve(approval_id) is not None
+        signed approval mandate inside the ApprovalService). ``review_digest``
+        is the value ``review()`` returned; a wrong one raises."""
+        return await self._approvals.approve(
+            approval_id, review_digest=review_digest) is not None
 
     async def deny_approval(self, approval_id: str) -> bool:
         return await self._approvals.deny(approval_id)

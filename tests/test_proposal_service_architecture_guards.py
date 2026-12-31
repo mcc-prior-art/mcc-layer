@@ -139,3 +139,11 @@ def test_framework_facades_have_zero_actuator_or_gate_references():
         source = path.read_text(encoding="utf-8")
         for token in ("EnforcementCoordinator", ".enforce(", "upstream(", "HTTPEgressExecutor", "SigningKey"):
             assert token not in source, f"{path.relative_to(ROOT)} references {token!r}"
+
+
+
+def test_armadin_ticket_import_has_no_governance_authority_imports():
+    paths = list(_iter_py_files("integrations/armadin_red"))
+    assert {"adapter.py", "demo.py"} <= {p.name for p in paths}
+    violations = _check_files(paths)
+    assert not violations, "\n".join(violations)
