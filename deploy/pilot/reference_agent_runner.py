@@ -61,9 +61,11 @@ from examples.reference_governed_agent import (  # noqa: E402
 from examples.reference_governed_agent.models import AgentRunResult  # noqa: E402
 
 from gateway.agent_provisioning import (  # noqa: E402
-    AgentCredentialFileError,
     agent_credential_from_env,
+    holds_signing_key,
+    refuse_provisioning_map,
 )
+from mcc_client.request_signing import RequestSigner  # noqa: E402
 
 GATEWAY = os.environ.get("MCC_GATEWAY_URL", "http://mcc-gateway:8001")
 STATE_DIR = Path(os.environ.get("MCC_PILOT_STATE_DIR", "/pilot-state"))
@@ -75,9 +77,15 @@ def _agent_client():
     """V05 (part 2): this process is ONE agent principal -- the single
     credential its container was provisioned with (MCC_AGENT_CREDENTIAL_FILE).
     Missing or ambiguous identity fails closed here."""
+    path = (os.environ.get("MCC_AGENT_CREDENTIAL_FILE") or "").strip()
     try:
+        if path and holds_signing_key(path):
+            refuse_provisioning_map()
+            signer = RequestSigner.from_credential_file(
+                path, audience=os.environ.get("MCC_AGENT_SIGNATURE_AUDIENCE", ""))
+            return signer.principal_id, MCCClient(GATEWAY, request_signer=signer, timeout=15.0)
         cred = agent_credential_from_env()
-    except AgentCredentialFileError as exc:
+    except ValueError as exc:
         raise SystemExit(f"FAILED: {exc} (fail-closed)") from None
     return cred.principal_id, MCCClient(GATEWAY, api_key=cred.api_key, timeout=15.0)
 

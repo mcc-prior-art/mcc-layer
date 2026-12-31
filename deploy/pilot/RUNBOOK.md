@@ -36,16 +36,19 @@ This writes, into `deploy/pilot/secrets/` (git-ignored, mode-0600 keys):
 | `evaluator_{1..3}.pem` | independent consensus evaluator keys (private) |
 | `trust.pilot.json` | mandate trust set — **public** keys only |
 | `consensus_trust.json` | consensus evaluator trust set — **public** keys only |
-| `agent_credentials.json` | per-agent identity registry — SHA-256 **hashes** only |
-| `egress_agent_credentials.json` | the egress proxy's per-agent registry (F1b) — SHA-256 **hashes** only |
+| `agent_credentials.json` | per-agent identity registry — **public** keys only |
+| `egress_agent_credentials.json` | the egress proxy's per-agent registry (F1b) — **public** keys only |
+| `operator_credentials.json`, `egress_operator_credentials.json` | the operators of the gateway and of the egress proxy — **public** keys only |
 
-and each agent's own raw credential into
+and each agent's own signing key into
 `deploy/pilot/agent-credentials/<name>/credential.json` (mode 0400,
 git-ignored, never mounted into the gateway): `payments-bot`, `nobody` and
 `ops-bot` (the identities the runbook evaluates as — F1b: the shared key
 obtains no `/evaluate` decision), plus `egress` (the reference egress agent,
 mounted read-only into its own container only; the egress service key asserts
-no actor). Re-running reuses them.
+no actor). The operator's signing keys go into
+`deploy/pilot/operator-credentials/{gateway,egress}/`; no container gets them.
+Re-running reuses all of them.
 
 Nothing here is committed (`deploy/pilot/.gitignore`). Rotate by re-running with
 `--force` (and rolling the trust configs).
@@ -54,11 +57,11 @@ Nothing here is committed (`deploy/pilot/.gitignore`). Rotate by re-running with
 
 ```bash
 cp deploy/pilot/.env.example deploy/pilot/.env
-# edit deploy/pilot/.env: set MCC_GATEWAY_API_KEY and MCC_GATEWAY_OPERATOR_API_KEY
+# edit deploy/pilot/.env: set MCC_GATEWAY_API_KEY and MCC_EGRESS_API_KEY
 ```
 
-`.env` holds only the two API keys. Leaving `MCC_GATEWAY_OPERATOR_API_KEY` empty
-disables **all** operator actions (approve/deny/revoke/trust) — fail-closed.
+`.env` holds only the two service keys. Agents and operators sign their requests
+with the keys from step 1; an operator key left in an older `.env` is ignored.
 
 -----
 
@@ -117,10 +120,12 @@ Set shell vars for brevity:
 
 ```bash
 export KEY=$(grep MCC_GATEWAY_API_KEY deploy/pilot/.env | cut -d= -f2)
-export OP=$(grep MCC_GATEWAY_OPERATOR_API_KEY deploy/pilot/.env | cut -d= -f2)
-# Each evaluated identity's OWN credential, provisioned in step 1 (F1b).
-cred() { python -c 'import json,sys;print(json.load(open(sys.argv[1]))["api_key"])' "deploy/pilot/agent-credentials/$1/credential.json"; }
-export AGENT_KEY=$(cred payments-bot) NOBODY_KEY=$(cred nobody) OPS_KEY=$(cred ops-bot)
+# Each identity signs with its OWN key from step 1 (F1b). A signature covers one
+# exact request, so a small tool sends it instead of curl.
+as_agent() { name=$1; shift; python scripts/signed_request.py --as agent --audience pilot-gateway \
+  --credential "deploy/pilot/agent-credentials/$name/credential.json" "$@"; }
+as_operator() { python scripts/signed_request.py --as operator --audience pilot-gateway \
+  --credential deploy/pilot/operator-credentials/gateway/credential.json "$@"; }
 ```
 
 `KEY` is the tenant's shared (service) key. Per-agent identity (V05/F1): the
@@ -135,20 +140,20 @@ valid only for the read-only `/verify`. See `docs/AGENT_IDENTITY.md`.
 
 ```bash
 # ALLOW  — payments-bot within its mandate cap (its OWN key: it is a registered agent)
-curl -s localhost:8001/evaluate -H "x-api-key: $AGENT_KEY" \
-  -d '{"identity":"agent/payments-bot","action":"send_payment","context":{"amount":1000}}' | python -m json.tool
+as_agent payments-bot POST http://localhost:8001/evaluate \
+  --json '{"identity":"agent/payments-bot","action":"send_payment","context":{"amount":1000}}' | python -m json.tool
 
 # CONSTRAIN — over the cap; forward_context is clamped to 5000 (the executed body)
-curl -s localhost:8001/evaluate -H "x-api-key: $AGENT_KEY" \
-  -d '{"identity":"agent/payments-bot","action":"send_payment","context":{"amount":99000}}' | python -m json.tool
+as_agent payments-bot POST http://localhost:8001/evaluate \
+  --json '{"identity":"agent/payments-bot","action":"send_payment","context":{"amount":99000}}' | python -m json.tool
 
 # ESCALATE — no standing mandate (agent/nobody's own key)
-curl -s localhost:8001/evaluate -H "x-api-key: $NOBODY_KEY" \
-  -d '{"identity":"agent/nobody","action":"send_payment","context":{"amount":10}}' | python -m json.tool
+as_agent nobody POST http://localhost:8001/evaluate \
+  --json '{"identity":"agent/nobody","action":"send_payment","context":{"amount":10}}' | python -m json.tool
 
 # DENY — irreversible action no mandate can authorize (agent/ops-bot's own key)
-curl -s localhost:8001/evaluate -H "x-api-key: $OPS_KEY" \
-  -d '{"identity":"agent/ops-bot","action":"delete_database","context":{}}' | python -m json.tool
+as_agent ops-bot POST http://localhost:8001/evaluate \
+  --json '{"identity":"agent/ops-bot","action":"delete_database","context":{}}' | python -m json.tool
 ```
 
 ### 5b. ESCALATE → human approval (`/approvals`)
@@ -156,12 +161,12 @@ curl -s localhost:8001/evaluate -H "x-api-key: $OPS_KEY" \
 ```bash
 # Agent opens a request bound to the exact operation -- only for ITSELF, with
 # its own credential (a request naming another actor is refused, 403).
-REQ=$(curl -s localhost:8001/approvals -H "x-api-key: $AGENT_KEY" \
-  -d '{"actor":"agent/payments-bot","action":"send_payment","resource":"acct-1","payload_hash":"sha256:demo"}' \
+REQ=$(as_agent payments-bot POST http://localhost:8001/approvals \
+  --json '{"actor":"agent/payments-bot","action":"send_payment","resource":"acct-1","payload_hash":"sha256:demo"}' \
   | python -c 'import sys,json;print(json.load(sys.stdin)["request_id"])')
 
 # Operator grants it -> mints a single-use, signed approval mandate.
-curl -s localhost:8001/approvals/$REQ/approve -H "x-operator-key: $OP" -X POST | python -m json.tool
+as_operator POST http://localhost:8001/approvals/$REQ/approve --json '{}' | python -m json.tool
 ```
 
 The approval **mints authority; it never executes**. Execution still runs the one
@@ -171,11 +176,11 @@ governed path (`/approvals/{id}/execute`), which consumes the approval single-us
 
 The consensus path needs N independent signed votes. The driver signs them with
 the local evaluator keys and drives the whole path over HTTP (it plays the agent,
-the evaluators, and the operator for the demo):
+and the evaluators for the demo):
 
 ```bash
 MCC_GATEWAY_URL=http://localhost:8001 \
-MCC_GATEWAY_API_KEY=$KEY MCC_GATEWAY_OPERATOR_API_KEY=$OP \
+MCC_GATEWAY_API_KEY=$KEY \
 python deploy/pilot/pilot_driver.py
 ```
 
@@ -232,7 +237,7 @@ docker compose -f deploy/pilot/docker-compose.yml down
 docker compose -f deploy/pilot/docker-compose.yml down -v
 
 # Remove local secrets (irreversible — regenerate with step 1).
-rm -rf deploy/pilot/secrets deploy/pilot/.env
+rm -rf deploy/pilot/{secrets,agent-credentials,operator-credentials} deploy/pilot/.env
 ```
 
 -----
@@ -242,8 +247,9 @@ rm -rf deploy/pilot/secrets deploy/pilot/.env
 | Variable | Meaning | Fail-closed effect |
 |---|---|---|
 | `MCC_ENV=pilot` | pilot trust enforcement | requires a valid `MCC_TRUST_CONFIG` |
-| `MCC_GATEWAY_API_KEY` | agent `X-API-Key` | wrong/absent → 401 |
-| `MCC_GATEWAY_OPERATOR_API_KEY` | operator `X-Operator-Key` | empty → all operator actions 403 |
+| `MCC_GATEWAY_API_KEY` | shared service key (`X-API-Key`), read-only routes | wrong/absent → 401 |
+| `MCC_AGENT_CREDENTIALS_CONFIG`, `MCC_OPERATOR_CREDENTIALS_CONFIG` | public keys of agents and operators | malformed, or one identity in both → refuse start |
+| `MCC_AGENT_SIGNATURE_AUDIENCE` | the name requests are signed for | missing → refuse start |
 | `MCC_GATEWAY_SIGNING_KEY_PATH` | decision-token key (PEM) | empty → ephemeral key (dev only) |
 | `MCC_TRUST_CONFIG` | mandate trust set (public keys) | pilot: missing/empty/malformed → refuse start |
 | `MCC_REQUIRE_CONSENSUS=1` | mandatory N-of-M consensus | set without a verifier → refuse start |

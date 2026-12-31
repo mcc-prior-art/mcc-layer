@@ -16,9 +16,11 @@ gateway → coordinator → authority verification → decision token → gate
 | Boundary | Header | Used by | Endpoints |
 |---|---|---|---|
 | **agent** | `X-API-Key` | the proposing agent | verify, execute, create approval, execute approval, read status |
-| **operator** | `X-Operator-Key` | a human operator | approve, deny, invalidate, revoke mandate, trust admin |
+| **operator** | `MCC-Operator-Signature`, or the shared `X-Operator-Key` | a human operator | approve, deny, invalidate, revoke mandate, trust admin |
 
-An empty operator key (`MCC_GATEWAY_OPERATOR_API_KEY` unset) disables **all**
+With `MCC_OPERATOR_CREDENTIALS_CONFIG` every operator signs with their own key and
+there is no shared key (`docs/AGENT_IDENTITY.md`, "Operators that sign"). Without
+it, an empty operator key (`MCC_GATEWAY_OPERATOR_API_KEY` unset) disables **all**
 operator actions (fail closed → 403). Operator and agent credentials are
 distinct; an agent can never approve or revoke.
 

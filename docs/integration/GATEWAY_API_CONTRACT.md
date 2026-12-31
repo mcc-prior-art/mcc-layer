@@ -110,7 +110,8 @@ The audit chain records.
   - `X-Operator-Key` — the **operator** boundary. Required on
     approve/deny/invalidate/revoke and trust-administration routes (see
     `docs/GOVERNANCE_HTTP_API.md`). An unset operator key disables ALL
-    operator actions — fail-closed, never a silent bypass.
+    operator actions — fail-closed, never a silent bypass. Where operators are
+    registered, their signed requests (`MCC-Operator-Signature`) replace it.
 - `/health` and `/ready` require no key — they are liveness/readiness probes
   for an orchestrator, not a decision surface.
 - The Gateway never calls out to the caller. All state relevant to a

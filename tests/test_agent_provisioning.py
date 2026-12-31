@@ -32,7 +32,7 @@ from gateway.agent_provisioning import (
     main,
     provision,
 )
-from integrations.voltagent.mcc_side import provision_agents
+from deploy.pilot import provision_credentials
 
 
 def _setup(tmp_path, principals=("agent/a", "agent/b")):
@@ -132,7 +132,7 @@ def test_signed_agents_get_a_key_pair_and_the_registry_only_its_public_half(tmp_
     argv = ["--registry", reg, "--tenant-id", "t1"]
     for p, d in agents:
         argv += ["--agent", f"{p}={d}"]
-    assert main(argv, signing_keys=provision_agents) == 0
+    assert main(argv, signing_keys=provision_credentials) == 0
     output, text = capsys.readouterr(), open(reg).read()
     registry = AgentCredentialRegistry.from_file(reg)
     assert registry.has_signing_credentials() and registry.active_bearer_credentials() == []
@@ -149,7 +149,7 @@ def test_signed_agents_get_a_key_pair_and_the_registry_only_its_public_half(tmp_
 
 def test_signed_agents_are_reused_and_rotated_one_at_a_time(tmp_path):
     reg, agents = _setup(tmp_path)
-    kwargs = dict(registry_path=reg, tenant_id="t1", agents=agents, signing_keys=provision_agents)
+    kwargs = dict(registry_path=reg, tenant_id="t1", agents=agents, signing_keys=provision_credentials)
     provision(**kwargs)
     first = [_credential(d) for _, d in agents]
     provision(**kwargs)
@@ -168,7 +168,7 @@ def test_moving_to_signatures_retires_the_bearer_key_and_there_is_no_silent_way_
     kwargs = dict(registry_path=reg, tenant_id="t1", agents=agents)
     provision(**kwargs)
     bearer = _credential(agents[0][1])["api_key"]
-    provision(**kwargs, signing_keys=provision_agents)
+    provision(**kwargs, signing_keys=provision_credentials)
     signing = [_credential(d) for _, d in agents]
     assert all("api_key" not in c for c in signing)
     assert AgentCredentialRegistry.from_file(reg).resolve(bearer, tenant_id="t1").agent is None
@@ -183,7 +183,7 @@ def test_moving_to_signatures_retires_the_bearer_key_and_there_is_no_silent_way_
 ], ids=lambda c: next(iter(c)))
 def test_an_unusable_signing_credential_is_not_reused(tmp_path, change):
     reg, agents = _setup(tmp_path, ("agent/a",))
-    kwargs = dict(registry_path=reg, tenant_id="t1", agents=agents, signing_keys=provision_agents)
+    kwargs = dict(registry_path=reg, tenant_id="t1", agents=agents, signing_keys=provision_credentials)
     provision(**kwargs)
     path = os.path.join(agents[0][1], CREDENTIAL_FILE_NAME)
     doc = {**_credential(agents[0][1]), **change}
@@ -196,7 +196,7 @@ def test_an_unusable_signing_credential_is_not_reused(tmp_path, change):
 
 def test_a_bearer_agent_does_not_load_a_signing_credential(tmp_path):
     reg, agents = _setup(tmp_path, ("agent/a",))
-    provision(registry_path=reg, tenant_id="t1", agents=agents, signing_keys=provision_agents)
+    provision(registry_path=reg, tenant_id="t1", agents=agents, signing_keys=provision_credentials)
     with pytest.raises(AgentCredentialFileError, match="no bearer key") as exc:
         load_agent_credential(os.path.join(agents[0][1], CREDENTIAL_FILE_NAME))
     assert _pem_body(_credential(agents[0][1])) not in str(exc.value)

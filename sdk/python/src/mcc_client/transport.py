@@ -23,7 +23,7 @@ from .exceptions import (
     MCCTimeoutError,
     MCCTransportError,
 )
-from .request_signing import RequestSigner
+from .request_signing import OperatorRequestSigner, RequestSigner
 
 CORRELATION_HEADER = "X-MCC-Correlation-Id"
 
@@ -41,12 +41,16 @@ class Transport:
         max_safe_retries: int = 2,
         client: Optional[httpx.Client] = None,
         request_signer: Optional[RequestSigner] = None,
+        operator_signer: Optional[OperatorRequestSigner] = None,
     ) -> None:
         if not base_url:
             raise ValueError("base_url is required")
         if api_key and request_signer:
             raise ValueError("use either api_key or request_signer, not both")
+        if operator_key and operator_signer:
+            raise ValueError("use either operator_key or operator_signer, not both")
         self._signer = request_signer
+        self._operator_signer = operator_signer
         self.base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._operator_key = operator_key
@@ -73,7 +77,7 @@ class Transport:
         headers = {"content-type": "application/json", CORRELATION_HEADER: correlation_id}
         if self._api_key:
             headers["x-api-key"] = self._api_key
-        if operator:
+        if operator and self._operator_signer is None:
             if not self._operator_key:
                 raise MCCAuthenticationError(
                     "operator action requires an operator key; none configured")
@@ -90,14 +94,16 @@ class Transport:
              correlation_id: Optional[str] = None, retry_safe: bool = False) -> Dict[str, Any]:
         cid = correlation_id or self.new_correlation_id()
         headers = self._headers(operator=operator, correlation_id=cid)
-        return self._json(self._send("POST", path, headers, json=body, retry_safe=retry_safe), cid)
+        return self._json(self._send("POST", path, headers, json=body, retry_safe=retry_safe,
+                                     operator=operator), cid)
 
     def get(self, path: str, *, params: Optional[Dict[str, Any]] = None,
             operator: bool = False, correlation_id: Optional[str] = None,
             text: bool = False) -> Any:
         cid = correlation_id or self.new_correlation_id()
         headers = self._headers(operator=operator, correlation_id=cid)
-        resp = self._send("GET", path, headers, params=params, retry_safe=True)
+        resp = self._send("GET", path, headers, params=params, retry_safe=True,
+                          operator=operator)
         if text:
             return resp.text
         return self._json(resp, cid)
@@ -106,19 +112,22 @@ class Transport:
 
     def _send(self, method: str, path: str, headers: Dict[str, str], *,
               json: Optional[Dict[str, Any]] = None, params: Optional[Dict[str, Any]] = None,
-              retry_safe: bool = False) -> httpx.Response:
+              retry_safe: bool = False, operator: bool = False) -> httpx.Response:
         url = f"{self.base_url}{path}"
+        signers = [s for s in (self._signer, self._operator_signer if operator else None) if s]
         attempts = self._max_safe_retries + 1 if retry_safe else 1
         last_exc: Optional[Exception] = None
         for i in range(attempts):
             try:
-                if self._signer is None:
+                if not signers:
                     resp = self._client.request(method, url, headers=headers, json=json,
                                                 params=params, timeout=self._timeout)
                 else:                       # signed anew on every attempt: each works once
-                    resp = self._client.send(self._signer.sign_httpx(self._client.build_request(
-                        method, url, headers=headers, json=json, params=params,
-                        timeout=self._timeout)))
+                    request = self._client.build_request(method, url, headers=headers, json=json,
+                                                         params=params, timeout=self._timeout)
+                    for signer in signers:
+                        signer.sign_httpx(request)
+                    resp = self._client.send(request)
             except httpx.TimeoutException:
                 # Only side-effect-free requests may retry a timeout.
                 last_exc = MCCTimeoutError(f"{method} {path} timed out")

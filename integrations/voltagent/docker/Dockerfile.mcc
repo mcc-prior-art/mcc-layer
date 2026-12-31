@@ -14,9 +14,11 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY src /app/src
 COPY gateway /app/gateway
 COPY examples /app/examples
+COPY sdk /app/sdk
 COPY pilot_notify /app/pilot_notify
 COPY clinic_service /app/clinic_service
 COPY integrations/voltagent/mcc_side /app/integrations/voltagent/mcc_side
+COPY deploy/pilot/provision_credentials.py /app/provision_credentials.py
 
 # Independent authority-side policy (PROPOSAL != PERMISSION, PR #119):
 # every VoltAgent-family deployment's ESCALATE approval step
@@ -33,7 +35,7 @@ COPY integrations/voltagent/mcc_side /app/integrations/voltagent/mcc_side
 COPY deploy/pilot/authority_policy.notify.json /app/authority_policy.notify.json
 COPY deploy/pilot/authority_policy.clinic.json /app/authority_policy.clinic.json
 
-ENV PYTHONPATH=/app/src:/app
+ENV PYTHONPATH=/app/src:/app:/app/sdk/python/src
 
 # Least-privilege sharing of /pilot-state (the ESCALATE pending-approval file):
 # a fixed shared group (GID 10990) that both the gateway (mcc) and the agent

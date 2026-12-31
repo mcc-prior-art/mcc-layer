@@ -12,6 +12,7 @@ by the existing runtime — the proxy keeps no governance state of its own.
 from __future__ import annotations
 
 import os
+import secrets
 import time
 from typing import Any, Dict, Optional, Tuple
 
@@ -425,10 +426,13 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
         principal_binding_error,
     )
     from mcc_core.agent_signature import install_agent_auth, resolve_caller
+    from mcc_core.operator_signature import install_operator_auth, signed_operator
     identity_mode = agent_identity_mode_from_env(env)
     agent_credentials = agent_registry_from_env(env)
     egress_tenant = cfg.tenant_id
     install_agent_auth(application, agent_credentials, env=env)
+    operators = install_operator_auth(
+        application, operator_key=cfg.operator_api_key, agents=agent_credentials, env=env)
 
     def require_api_key(request: Request, x_api_key: Optional[str] = Header(default=None)):
         if agent_credentials is not None:
@@ -445,11 +449,19 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
                 "use a registered per-agent credential"))
         raise HTTPException(status_code=401, detail="INVALID_API_KEY")
 
-    def require_operator(x_operator_key: Optional[str] = Header(default=None)) -> str:
+    def require_operator(request: Request,
+                         x_operator_key: Optional[str] = Header(default=None)) -> Optional[str]:
+        """The operator who signed; None for the shared key."""
+        if operators is not None:
+            operator = signed_operator(request.scope, tenant_id=egress_tenant)
+            if operator is None:
+                raise HTTPException(status_code=403, detail="OPERATOR_SIGNATURE_REQUIRED")
+            return operator
         # No operator key configured, or a wrong one -> no operator actions (403).
-        if not cfg.operator_api_key or x_operator_key != cfg.operator_api_key:
+        if not cfg.operator_api_key or x_operator_key is None or not secrets.compare_digest(
+                x_operator_key.encode(), cfg.operator_api_key.encode()):
             raise HTTPException(status_code=403, detail="INVALID_OPERATOR_KEY")
-        return "operator"
+        return None
 
     @application.post("/v1/http/execute", response_model=HTTPExecuteResponse,
                       response_model_exclude_none=True)
@@ -496,7 +508,7 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
     @application.post("/v1/approvals/{request_id}/approve")
     async def approve(request_id: str, response: Response,
                       req: Optional[ApprovalApproveRequest] = None,
-                      _=Depends(require_operator)) -> Dict[str, Any]:
+                      operator=Depends(require_operator)) -> Dict[str, Any]:
         """Operator grants a pending ESCALATE approval. Delegates to the embedded
         runtime's ApprovalService (mints a single-use mandate); it executes
         nothing. The agent then resubmits with the approval_id."""
@@ -506,7 +518,7 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
         from mcc_core.approvals import ApprovalReviewError
         try:
             ok = await service.rt.operator.approve(
-                request_id, review_digest=req.review_digest if req else None)
+                request_id, review_digest=req.review_digest if req else None, operator=operator)
         except ApprovalReviewError as exc:
             response.status_code = 409
             return {"approved": False, "request_id": request_id, "reason": exc.code}
@@ -516,11 +528,11 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
 
     @application.post("/v1/approvals/{request_id}/deny")
     async def deny(request_id: str, response: Response,
-                   _=Depends(require_operator)) -> Dict[str, Any]:
+                   operator=Depends(require_operator)) -> Dict[str, Any]:
         if service is None:
             response.status_code = 503
             return {"denied": False, "reason": "runtime not initialized"}
-        ok = await service.rt.operator.deny_approval(request_id)
+        ok = await service.rt.operator.deny_approval(request_id, operator=operator)
         if not ok:
             response.status_code = 409
         return {"denied": bool(ok), "request_id": request_id}

@@ -25,9 +25,11 @@ AGENT         := $(COMPOSE) exec -T voltagent-agent
 AGENT_UNKNOWN := $(COMPOSE) exec -T voltagent-agent-unknown
 GATEWAY       := $(COMPOSE) exec -T mcc-gateway
 # The provisioner's own arguments (kept in sync with docker-compose.pilot-voltagent.yml).
-PILOT_PROVISION_ARGS := python -m integrations.voltagent.mcc_side.provision_agents \
+PILOT_PROVISION_ARGS := python /app/provision_credentials.py \
 	--registry /config/agent_credentials.json --tenant-id pilot --owner 1000:1000 \
-	--agent agent/notify-bot=/creds/notify-bot --agent agent/unknown=/creds/unknown
+	--agent agent/notify-bot=/creds/notify-bot --agent agent/unknown=/creds/unknown \
+	--operator operator/pilot=/creds/operator --operator-owner 10007:10007 \
+	--operator-registry /config/operator_credentials.json
 
 .PHONY: pilot-config pilot-up pilot-ready pilot-allow pilot-deny pilot-constrain \
         pilot-escalate pilot-approve pilot-rotate-agent pilot-audit-verify pilot-restart-check \
@@ -61,11 +63,11 @@ pilot-constrain: ## CONSTRAIN: an excessive request -> only the clamped payload 
 pilot-escalate: ## ESCALATE: agent/unknown's request -> PENDING_APPROVAL (no execution yet)
 	$(AGENT_UNKNOWN) npx tsx src/pilot-cli.ts escalate
 
-pilot-approve: ## Operator APPROVES (operator key); then agent/unknown executes with ITS OWN credential -> EXECUTED
-	$(GATEWAY) python -m integrations.voltagent.mcc_side.operator_cli
+pilot-approve: ## Operator APPROVES (signed with the operator key, from its own container); then agent/unknown executes with ITS OWN credential -> EXECUTED
+	$(COMPOSE) run --rm -T pilot-operator
 	$(AGENT_UNKNOWN) npx tsx src/pilot-cli.ts execute-approved
 
-pilot-rotate-agent: ## Rotate one agent's credential: make pilot-rotate-agent PRINCIPAL=agent/notify-bot
+pilot-rotate-agent: ## Rotate one credential: make pilot-rotate-agent PRINCIPAL=agent/notify-bot (or operator/pilot)
 	@test -n "$(PRINCIPAL)" || (echo "usage: make pilot-rotate-agent PRINCIPAL=agent/..."; exit 2)
 	$(COMPOSE) run --rm agent-credentials-init $(PILOT_PROVISION_ARGS) --rotate "$(PRINCIPAL)"
 	$(COMPOSE) restart mcc-gateway evaluator-quorum
@@ -164,8 +166,8 @@ clinic-pilot-constrain: ## CONSTRAIN: an excessive discount -> only the clamped 
 clinic-pilot-escalate: ## ESCALATE: a refund request -> PENDING_APPROVAL (no execution yet)
 	$(CLINIC_AGENT) npx tsx src/clinic-cli.ts escalate
 
-clinic-pilot-approve: ## Clinic operator APPROVES (operator key); then the clinic agent executes with ITS OWN credential -> EXECUTED
-	$(CLINIC_GATEWAY) python -m integrations.voltagent.mcc_side.operator_cli
+clinic-pilot-approve: ## Clinic operator APPROVES (signed with the operator key, from its own container); then the clinic agent executes with ITS OWN credential -> EXECUTED
+	$(CLINIC_COMPOSE) run --rm -T pilot-operator
 	$(CLINIC_AGENT) npx tsx src/clinic-cli.ts execute-approved
 
 clinic-pilot-audit-verify: ## Verify the persisted cryptographic audit chain

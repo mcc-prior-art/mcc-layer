@@ -189,7 +189,7 @@ original 90% is never transmitted; the receipt's `payload_sha256` binds the
 MCC-Core returns **ESCALATE**. **Nothing executes.** The pending state (request id,
 correlation id, actor, resource, action, original payload) is written to the
 `clinic-state` volume. `make clinic-pilot-approve` first runs the operator step in
-the **gateway container** (which holds the operator key — never the agent): the
+a **container of its own** (only it has the operator's signing key): the
 clinic operator **only approves**, minting a **single-use** approval mandate that
 is handed back on the state volume. Then the clinic agent executes the *original*
 proposed action **from its own container with its own provisioned credential**

@@ -1,7 +1,7 @@
 """Operator sidecar for the governed-agent compose pilot (mcc-operator service).
 
-Runs inside its OWN container -- ``mcc-operator`` -- which holds the egress
-proxy's operator key. It is a SEPARATE process and a SEPARATE credential
+Runs inside its OWN container -- ``mcc-operator`` -- which holds this operator's
+signing key (or the egress proxy's shared operator key). It is a SEPARATE process and a SEPARATE credential
 holder from ``mcc-agent`` (``governed_agent_compose_demo.py``): the agent
 container does not have MCC_EGRESS_OPERATOR_API_KEY in its environment at
 all, and this script does not have MCC_EGRESS_API_KEY.
@@ -41,22 +41,36 @@ from pathlib import Path
 import httpx
 
 GATEWAY = os.environ.get("MCC_GATEWAY_URL", "http://mcc-gateway:8090")
-OP_KEY = os.environ.get("MCC_EGRESS_OPERATOR_API_KEY", "")
+CREDENTIAL_FILE = os.environ.get("MCC_OPERATOR_CREDENTIAL_FILE", "").strip()
+OP_KEY = "" if CREDENTIAL_FILE else os.environ.get("MCC_EGRESS_OPERATOR_API_KEY", "")
 STATE_DIR = Path(os.environ.get("MCC_PILOT_STATE_DIR", "/pilot-state"))
 STATE_PATH = STATE_DIR / "escalation.json"
 POLL_INTERVAL_S = float(os.environ.get("MCC_OPERATOR_POLL_INTERVAL_S", "1.0"))
 
 
+def _client(timeout: float) -> httpx.Client:
+    """Signs every request with this operator's own key if it was provisioned
+    with one (``MCC_OPERATOR_CREDENTIAL_FILE``). Otherwise the requests carry the
+    shared operator key."""
+    if not CREDENTIAL_FILE:
+        return httpx.Client(timeout=timeout)
+    from mcc_client.request_signing import OperatorRequestSigner
+    signer = OperatorRequestSigner.from_credential_file(
+        CREDENTIAL_FILE, audience=os.environ.get("MCC_AGENT_SIGNATURE_AUDIENCE", ""))
+    return signer.httpx_client(timeout=timeout)
+
+
 def _approve_once(client: httpx.Client, request_id: str) -> bool:
-    op_h = {"x-operator-key": OP_KEY}
+    op_h = {"x-operator-key": OP_KEY} if OP_KEY else {}
     r = client.post(f"{GATEWAY}/v1/approvals/{request_id}/approve", headers=op_h, timeout=10.0)
     print(f"[operator] approve({request_id}) -> HTTP {r.status_code}: {r.text[:200]}")
     return r.status_code == 200
 
 
 def main() -> int:
-    if not OP_KEY:
-        print("FAILED: no operator key configured (MCC_EGRESS_OPERATOR_API_KEY); "
+    if not (OP_KEY or CREDENTIAL_FILE):
+        print("FAILED: no operator credential configured (MCC_OPERATOR_CREDENTIAL_FILE or "
+              "MCC_EGRESS_OPERATOR_API_KEY); "
               "operator actions are disabled (fail-closed).")
         return 1
 
@@ -66,7 +80,7 @@ def main() -> int:
     print("  holds the operator key only -- no MCC_EGRESS_API_KEY, no execute route")
     print("=" * 64)
 
-    with httpx.Client() as client:
+    with _client(15.0) as client:
         # Unattended sidecar: poll indefinitely for the single demo escalation
         # (or any future one, if this compose file is reused for more than
         # one run) and process it as soon as the agent records it.

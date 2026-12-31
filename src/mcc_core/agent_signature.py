@@ -59,13 +59,16 @@ class AgentRequestVerifier:
     """Checks one signed request. Refuses whatever it cannot establish."""
 
     def __init__(self, *, registry: AgentCredentialRegistry, audience: str, nonce_registry: Any,
-                 time_source: Optional[TrustedTimeSource] = None) -> None:
+                 time_source: Optional[TrustedTimeSource] = None,
+                 request_type: str = REQUEST_TYPE) -> None:
         if not isinstance(audience, str) or not audience.strip():
             raise AgentCredentialConfigError(
-                "agents with a public_key are registered, but MCC_AGENT_SIGNATURE_AUDIENCE is not "
+                "signing credentials are registered, but MCC_AGENT_SIGNATURE_AUDIENCE is not "
                 "set: a request signed for another deployment would be accepted here")
         self.registry = registry
         self._audience = audience
+        self._type = request_type
+        self._use = request_type.removeprefix("mcc-").split("/")[0]
         self._nonces = nonce_registry
         self._time = time_source or LocalTimeSource()
 
@@ -80,7 +83,7 @@ class AgentRequestVerifier:
                            and all(isinstance(token[k], str) for k in _CLAIMS - {"iat", "exp"})
                            and all(type(token[k]) is int for k in ("iat", "exp"))
                            and _JTI.fullmatch(token["jti"]) is not None
-                           and token["typ"] == REQUEST_TYPE)
+                           and token["typ"] == self._type)
         except (ValueError, RecursionError):
             well_formed = False
         if not well_formed:
@@ -111,7 +114,7 @@ class AgentRequestVerifier:
             return resolution
         # Longer than the signature can be accepted by any clock within skew.
         ttl = MAX_LIFETIME_SECONDS + 4 * CLOCK_SKEW_SECONDS
-        if not await self._nonces.consume(f"agent-request:{token['kid']}:{token['jti']}", ttl_seconds=ttl):
+        if not await self._nonces.consume(f"{self._use}:{token['kid']}:{token['jti']}", ttl_seconds=ttl):
             return Resolution("AGENT_SIGNATURE_REPLAYED", None)
         return resolution
 
@@ -126,16 +129,6 @@ class AgentAuthMiddleware:
         self.revocations = revocations
         self.verifier = verifier
 
-    async def _refused(self, send, credential_id: str) -> bool:
-        status = await self.revocations.check(credential_id)
-        if status == RevocationStatus.ACTIVE:
-            return False
-        if status == RevocationStatus.REVOKED:
-            await _refuse(send, 403, "AGENT_CREDENTIAL_REVOKED")
-        else:
-            await _refuse(send, 503, "AGENT_REVOCATION_UNAVAILABLE")
-        return True
-
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
@@ -145,7 +138,7 @@ class AgentAuthMiddleware:
         if not values or self.verifier is None:
             for key in keys:
                 agent = self.registry.authenticate(key.decode("latin-1")).agent
-                if agent is not None and await self._refused(send, agent.credential_id):
+                if agent is not None and await _revoked(self.revocations, send, agent.credential_id):
                     return None
             return await self.app(scope, receive, send)
         if len(values) > 1 or keys:
@@ -157,33 +150,53 @@ class AgentAuthMiddleware:
         if error is not None:
             return await _refuse(send, 401, error)
 
-        body, more = b"", True
-        while more:
-            message = await receive()
-            if message["type"] != "http.request":
-                return None                                     # the client went away
-            body += message.get("body", b"")
-            more = message.get("more_body", False)
-            if len(body) > MAX_BODY_BYTES:
-                return await _refuse(send, 413, "REQUEST_TOO_LARGE")
+        body, receive = await _read_body(receive, send)
+        if body is None:
+            return None
         resolution = await self.verifier.accept(token, body)
         if resolution.agent is None:
             status = 403 if resolution.error == "AGENT_CREDENTIAL_REVOKED" else 401
             return await _refuse(send, status, resolution.error)
-        if await self._refused(send, resolution.agent.credential_id):
+        if await _revoked(self.revocations, send, resolution.agent.credential_id):
             return None
-
-        replayed = False
-
-        async def receive_again():
-            nonlocal replayed
-            if replayed:
-                return await receive()
-            replayed = True
-            return {"type": "http.request", "body": body, "more_body": False}
-
         await self.app({**scope, _SCOPE_KEY: (self.registry, resolution.agent)},
-                       receive_again, send)
+                       receive, send)
+
+
+async def _revoked(revocations: Any, send, credential_id: str) -> bool:
+    """Whether the request was refused because of the online revocation list."""
+    status = await revocations.check(credential_id)
+    if status == RevocationStatus.ACTIVE:
+        return False
+    if status == RevocationStatus.REVOKED:
+        await _refuse(send, 403, "AGENT_CREDENTIAL_REVOKED")
+    else:
+        await _refuse(send, 503, "AGENT_REVOCATION_UNAVAILABLE")
+    return True
+
+
+async def _read_body(receive, send) -> "tuple[Optional[bytes], Any]":
+    """(body, a ``receive`` that delivers it again); body None if there is none
+    to continue with."""
+    body, more = b"", True
+    while more:
+        message = await receive()
+        if message["type"] != "http.request":
+            return None, receive                                # the client went away
+        body += message.get("body", b"")
+        more = message.get("more_body", False)
+        if len(body) > MAX_BODY_BYTES:
+            await _refuse(send, 413, "REQUEST_TOO_LARGE")
+            return None, receive
+    replayed = False
+
+    async def receive_again():
+        nonlocal replayed
+        if replayed:
+            return await receive()
+        replayed = True
+        return {"type": "http.request", "body": body, "more_body": False}
+    return body, receive_again
 
 
 def _target(scope: Mapping[str, Any]) -> str:

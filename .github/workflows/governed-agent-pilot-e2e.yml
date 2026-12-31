@@ -1,0 +1,57 @@
+name: Governed Agent Pilot E2E (Docker Compose)
+
+# docker-compose.pilot.yml in real containers: two agents and an operator, each
+# with its own signing key, against the egress proxy. Proves ALLOW, DENY,
+# CONSTRAIN, ESCALATE -> signed approval -> execution, refused impersonation and
+# the missing network route around the proxy.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  governed-agent-pilot-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: docker-compose.pilot.yml
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Build and run the stack
+        run: |
+          set -o pipefail
+          timeout 720 scripts/compose_agents_e2e.sh docker-compose.pilot.yml \
+            "mcc-gateway mcc-operator" "mcc-agent mcc-agent-escalate" compose.log
+          for expected in \
+            "PILOT PASSED (agent/crm)" "PILOT PASSED (agent/intern)" \
+            "[ESCALATE ] after approval executed=True" "sent_amount=5000" \
+            "[IMPERSONATE] as agent/intern: HTTP 403" "direct pilot-api call from agent failed"; do
+            grep -qF "$expected" compose.log || { echo "::error::missing: $expected"; exit 1; }
+          done
+
+      - name: The audit chain verifies and names the operator
+        run: |
+          docker compose exec -T mcc-gateway python - <<'PY'
+          import json
+          from mcc_core import AuditLog
+          path = "/data/egress-audit.jsonl"
+          assert AuditLog.verify_chain(path)
+          approvals = [r for r in map(json.loads, open(path)) if r.get("kind") == "approval_decision"]
+          assert [r["operator"] for r in approvals] == ["operator/pilot"], approvals
+          PY
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          docker compose ps -a || true
+          docker compose logs --no-color --timestamps || true
+
+      - name: Cleanup
+        if: always()
+        run: docker compose down -v --remove-orphans || true

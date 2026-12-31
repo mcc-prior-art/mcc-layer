@@ -1,9 +1,9 @@
-"""Provision agents that sign their requests.
+"""Provision agents and operators that sign their requests.
 
-``gateway.agent_provisioning`` with an Ed25519 key pair per agent instead of a
-bearer key, and the same arguments. Runs only in the one-shot
-``agent-credentials-init`` container. The private key goes into the agent's own
-volume and nowhere else; the gateway and the quorum get the public half.
+``gateway.agent_provisioning`` with an Ed25519 key pair per principal instead of
+a bearer key, and the same arguments. In the composes it runs only in the
+one-shot ``agent-credentials-init`` container. Each private key goes into that
+principal's own directory and nowhere else; the services get the public half.
 """
 from __future__ import annotations
 

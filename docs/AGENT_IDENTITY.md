@@ -149,7 +149,7 @@ restart could be sent again after it.
 **VoltAgent and its evaluator quorum.** The TypeScript client signs too
 (`integrations/voltagent/src/request-signing.ts`), and the three VoltAgent
 composes run signing agents only:
-`integrations.voltagent.mcc_side.provision_agents` writes each agent's key pair
+`deploy/pilot/provision_credentials.py` writes each agent's key pair
 (the gateway package itself never handles private keys), and the gateway and the quorum require signatures.
 
 The quorum evaluates every operation at the gateway before it votes. It used to
@@ -174,12 +174,50 @@ either signing or bearer, never both.
 
 **Not covered**
 - A compromised agent process can still sign as itself.
-- The Python agents of the other composes (`docker-compose.pilot.yml`,
-  `docker-compose.notify-pilot.yml`, `docker-compose.reference-agent.yml` and
-  `deploy/pilot/`) still use bearer keys.
 - In the composes the provisioner generates the agent's key and writes it to the
   agent's volume. It never reaches a server, but it is a file, not a TPM or KMS key.
-- The operator key is still a bearer key.
+- The in-process demos under `examples/` and the test harnesses use bearer keys.
+
+## Operators that sign
+
+The shared operator key (`X-Operator-Key`) approves for whoever has a copy, the
+service itself holds it, and the audit chain cannot say who used it. A registry
+of operators replaces it:
+
+```json
+{"operators": [{"credential_id": "op-anna-1", "tenant_id": "pilot",
+  "principal_id": "operator/anna", "public_key": "<base64>", "status": "active"}]}
+```
+
+```bash
+python scripts/generate_signing_key.py anna.pem       # by the operator; prints the public key
+python scripts/generate_agent_credential.py --operator --config secrets/operators.json \
+    --tenant-id pilot --principal-id operator/anna --public-key <base64>
+python scripts/signed_request.py --as operator --credential anna.json --audience gateway-prod \
+    POST https://gateway/approvals/<id>/approve --json '{"review_digest": "…"}'
+```
+
+`anna.json` is `{"tenant_id", "principal_id", "credential_id", "signing_key"}`. In
+code: `MCCClient(url, operator_signer=OperatorRequestSigner(...))`.
+
+- Set `MCC_OPERATOR_CREDENTIALS_CONFIG` and `MCC_AGENT_SIGNATURE_AUDIENCE` on the
+  gateway or the egress proxy. Every operator route then needs the header
+  `MCC-Operator-Signature`; anything else is `403 OPERATOR_SIGNATURE_REQUIRED`.
+- **Refuses to start** if a shared operator key is set as well, if an operator
+  shares an id, key or principal with an agent, or if the registry is empty or
+  contains a bearer key.
+- An agent's signature is not an operator's, whatever header carries it: the two
+  statements have different types.
+- Audit records of approvals, denials, invalidations and credential revocations
+  carry `operator`.
+- Revoking an operator works like revoking an agent: same route, script and list.
+- All pilot composes work this way. The operator's key is in the operator's
+  container or directory only. `tests/test_compose_identities.py` fails the build
+  for a compose that accepts a bearer key or a shared operator key.
+
+**Not covered:** one operator is enough to approve; there is no second pair of
+eyes. Revoking a mandate and changing the trust set are signed but leave no
+audit record, as before.
 
 ## Provisioning, rotation and revocation
 
@@ -210,6 +248,7 @@ python scripts/generate_agent_credential.py --config secrets/agents.json --revok
 ```bash
 # through the gateway
 curl -X POST -H "X-Operator-Key: …" https://gateway/agents/credentials/<credential_id>/revoke
+# (operators that sign: scripts/signed_request.py --as operator … POST <the same URL>)
 # or with the services' own MCC_REVOCATION_BACKEND=redis, MCC_REDIS_URL and
 # MCC_REDIS_NAMESPACE / MCC_ENV in the environment; this also marks the file
 python scripts/generate_agent_credential.py --config secrets/agents.json --revoke <credential_id>

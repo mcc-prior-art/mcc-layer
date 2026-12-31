@@ -145,7 +145,7 @@ Each agent principal runs in its **own** container with **only its own**
 provisioned credential (V05 part 2): `voltagent-agent` is `agent/notify-bot`
 (ALLOW/DENY/CONSTRAIN), `voltagent-agent-unknown` is `agent/unknown` (ESCALATE,
 then it executes its own approved operation). `voltagent-operator` is an
-approve-only sidecar holding the operator key and no agent credential.
+approve-only sidecar holding its own signing key and no agent credential.
 
 This starts redis + the mock notification service + the MCC gateway (consensus +
 receipt-verifying executor) + the independent evaluator quorum + the real

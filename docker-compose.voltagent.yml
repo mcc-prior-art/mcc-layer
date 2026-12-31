@@ -28,6 +28,7 @@ networks:
   gov_internal:
 
 volumes:
+  operator-cred:
   mcc-config:
   voltagent-audit:
   voltagent-state:
@@ -69,8 +70,7 @@ services:
     network_mode: none
     command:
       - "python"
-      - "-m"
-      - "integrations.voltagent.mcc_side.provision_agents"
+      - "/app/provision_credentials.py"
       - "--registry"
       - "/config/agent_credentials.json"
       - "--tenant-id"
@@ -81,7 +81,14 @@ services:
       - "agent/notify-bot=/creds/notify-bot"
       - "--agent"
       - "agent/unknown=/creds/unknown"
+      - "--operator"
+      - "operator/pilot=/creds/operator"
+      - "--operator-registry"
+      - "/config/operator_credentials.json"
+      - "--operator-owner"
+      - "10007:10007"
     volumes:
+      - operator-cred:/creds/operator
       - mcc-config:/config
       - agent-cred-notify-bot:/creds/notify-bot
       - agent-cred-unknown:/creds/unknown
@@ -103,7 +110,6 @@ services:
         exec uvicorn gateway.app:app --host 0.0.0.0 --port 8001
     environment:
       MCC_GATEWAY_API_KEY: "demo-key"
-      MCC_GATEWAY_OPERATOR_API_KEY: "op-key"
       # Independent authority-side policy (PROPOSAL != PERMISSION): an
       # authenticated operator key alone no longer suffices to grant an
       # ESCALATE approval -- this exact, independently configured policy
@@ -116,6 +122,8 @@ services:
       # Agents sign every request (docs/AGENT_IDENTITY.md); no bearer key works.
       MCC_AGENT_SIGNATURE_AUDIENCE: "voltagent-gateway"
       MCC_REQUIRE_SIGNED_AGENTS: "true"
+      # Operators sign too; there is no shared operator key.
+      MCC_OPERATOR_CREDENTIALS_CONFIG: "/config/operator_credentials.json"
       MCC_GATEWAY_MODE: "inline"
       MCC_GATEWAY_AUDIT_LOG_PATH: "/data/audit.jsonl"
       # Receipt-verifying governed executor: EXECUTED only on a confirmed receipt.
@@ -259,10 +267,12 @@ services:
     command: ["python", "-m", "integrations.voltagent.mcc_side.operator_cli", "--watch"]
     environment:
       MCC_OPERATOR_GATEWAY_URL: "http://mcc-gateway:8001"
-      MCC_GATEWAY_OPERATOR_API_KEY: "op-key"
+      MCC_OPERATOR_CREDENTIAL_FILE: "/run/mcc-operator/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "voltagent-gateway"
       MCC_PILOT_STATE_DIR: "/pilot-state"
       PYTHONUNBUFFERED: "1"
     volumes:
+      - operator-cred:/run/mcc-operator:ro
       - voltagent-state:/pilot-state
     networks: [agent_edge]
     depends_on:

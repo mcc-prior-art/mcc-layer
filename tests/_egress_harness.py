@@ -46,7 +46,7 @@ class EgressHarness:
                  require_consensus: bool = True, allowed_query_params: str = "",
                  allowed_paths: Optional[str] = None,
                  allowed_body_fields: Optional[str] = None,
-                 max_refusals: int = 30) -> None:
+                 max_refusals: int = 30, operator_key: str = "op-key") -> None:
         self.upstream_port = _free_port()
         self.seen: List[Dict[str, Any]] = []
         self._start_upstream()
@@ -60,7 +60,7 @@ class EgressHarness:
         json.dump(trust, tf); tf.close()
 
         self.settings = EgressSettings(
-            mcc_env="dev", api_key="agent-key", operator_api_key="op-key",
+            mcc_env="dev", api_key="agent-key", operator_api_key=operator_key,
             allowed_hosts="127.0.0.1", allowed_methods=allowed_methods, max_amount=max_amount,
             allowed_query_params=allowed_query_params,
             allowed_paths=allowed_paths, allowed_body_fields=allowed_body_fields,

@@ -23,6 +23,9 @@ over only the public half:
     python scripts/generate_agent_credential.py --config secrets/agents.json \\
         --tenant-id pilot --principal-id agent/payments-bot --public-key <base64>
 
+Operators (MCC_OPERATOR_CREDENTIALS_CONFIG) always sign and have a file of their
+own; add --operator to register one. --revoke works on either file.
+
 The services read the registry at startup, so a new credential needs a restart.
 A revocation does not if they share Redis: run --revoke with their
 MCC_REVOCATION_BACKEND=redis and MCC_REDIS_URL set.
@@ -42,16 +45,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gateway.agent_identity import AgentCredentialRegistry, hash_agent_key  # noqa: E402
 
 
-def _load(path: Path) -> dict:
+def _check(config: dict) -> list:
+    """The entries of a valid registry of agents or of operators."""
+    if not isinstance(config, dict) or list(config) not in (["agents"], ["operators"]):
+        raise ValueError('expected {"agents": [...]} or {"operators": [...]}')
+    entries, = config.values()
+    AgentCredentialRegistry.from_config({"agents": entries})
+    return entries
+
+
+def _load(path: Path, section: str) -> dict:
     if not path.exists():
-        return {"agents": []}
+        return {section: []}
     config = json.loads(path.read_text(encoding="utf-8"))
-    AgentCredentialRegistry.from_config(config)          # refuse to edit an invalid file
+    _check(config)                                       # refuse to edit an invalid file
     return config
 
 
 def _write(path: Path, config: dict) -> None:
-    AgentCredentialRegistry.from_config(config)          # never write an invalid registry
+    _check(config)                                       # never write an invalid registry
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -84,13 +96,15 @@ def main(argv=None) -> int:
     ap.add_argument("--credential-id", help="optional stable id (default: generated)")
     ap.add_argument("--public-key", metavar="BASE64",
                     help="register an agent that signs its requests with this Ed25519 key")
+    ap.add_argument("--operator", action="store_true", help="register an operator, not an agent")
     ap.add_argument("--revoke", metavar="CREDENTIAL_ID", help="mark an existing credential revoked")
     args = ap.parse_args(argv)
 
     path = Path(args.config)
-    config = _load(path)
+    config = _load(path, "operators" if args.operator else "agents")
+    entries = _check(config)
     if args.revoke:
-        hits = [e for e in config["agents"] if e["credential_id"] == args.revoke]
+        hits = [e for e in entries if e["credential_id"] == args.revoke]
         if not hits:
             print(f"no credential {args.revoke!r} in {path}", file=sys.stderr)
             return 2
@@ -99,10 +113,14 @@ def main(argv=None) -> int:
         return _revoke_online(args.revoke)
     if not args.tenant_id or not args.principal_id:
         ap.error("--tenant-id and --principal-id are required to provision a credential")
+    if args.operator != ("operators" in config):
+        ap.error(f"{path} is a registry of {next(iter(config))}")
+    if args.operator and not args.public_key:
+        ap.error("an operator signs its requests: --public-key is required")
     raw_key = None if args.public_key else secrets.token_urlsafe(32)
     proof = {"public_key": args.public_key} if args.public_key else {"key_sha256": hash_agent_key(raw_key)}
     credential_id = args.credential_id or f"cred-{secrets.token_hex(6)}"
-    config["agents"].append({
+    entries.append({
         "credential_id": credential_id, "tenant_id": args.tenant_id,
         "principal_id": args.principal_id, **proof, "status": "active",
     })

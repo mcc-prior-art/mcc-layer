@@ -39,6 +39,7 @@ networks:
   gov_internal:
 
 volumes:
+  operator-cred:
   agent-cred-notify-bot:
   agent-cred-unknown:
   pilot-audit:
@@ -87,8 +88,7 @@ services:
     network_mode: none
     command:
       - "python"
-      - "-m"
-      - "integrations.voltagent.mcc_side.provision_agents"
+      - "/app/provision_credentials.py"
       - "--registry"
       - "/config/agent_credentials.json"
       - "--tenant-id"
@@ -99,7 +99,14 @@ services:
       - "agent/notify-bot=/creds/notify-bot"
       - "--agent"
       - "agent/unknown=/creds/unknown"
+      - "--operator"
+      - "operator/pilot=/creds/operator"
+      - "--operator-registry"
+      - "/config/operator_credentials.json"
+      - "--operator-owner"
+      - "10007:10007"
     volumes:
+      - operator-cred:/creds/operator
       - pilot-config:/config
       - agent-cred-notify-bot:/creds/notify-bot
       - agent-cred-unknown:/creds/unknown
@@ -133,6 +140,9 @@ services:
       # Agents sign every request (docs/AGENT_IDENTITY.md); no bearer key works.
       MCC_AGENT_SIGNATURE_AUDIENCE: "pilot-gateway"
       MCC_REQUIRE_SIGNED_AGENTS: "true"
+      # Operators sign too; there is no shared operator key.
+      MCC_OPERATOR_CREDENTIALS_CONFIG: "/config/operator_credentials.json"
+      MCC_GATEWAY_OPERATOR_API_KEY: ""      # an older .env.pilot may still set one
       # Independent authority-side policy (PROPOSAL != PERMISSION): an
       # authenticated operator key alone no longer suffices to grant an
       # ESCALATE approval -- this exact, independently configured policy
@@ -310,3 +320,22 @@ services:
       interval: 10s
       timeout: 5s
       retries: 18
+
+  # The operator, run for one approval by `make pilot-approve` and gone after it.
+  # Only this container ever has the operator's signing key; the gateway knows the
+  # public half. It cannot execute anything: it holds no agent credential.
+  pilot-operator:
+    profiles: ["operator"]
+    build:
+      context: .
+      dockerfile: integrations/voltagent/docker/Dockerfile.mcc
+    command: ["python", "-m", "integrations.voltagent.mcc_side.operator_cli"]
+    environment:
+      MCC_OPERATOR_GATEWAY_URL: "http://mcc-gateway:8001"
+      MCC_OPERATOR_CREDENTIAL_FILE: "/run/mcc-operator/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "pilot-gateway"
+      MCC_PILOT_STATE_DIR: "/pilot-state"
+    volumes:
+      - operator-cred:/run/mcc-operator:ro
+      - pilot-state:/pilot-state
+    networks: [agent_edge]
