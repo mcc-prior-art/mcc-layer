@@ -7,7 +7,7 @@ Reproduced on PR #136 head 0315574 over real HTTP (uvicorn on loopback):
   identity) -- a caller-selected service identity;
 * MVP interceptor: a caller with NO credential set ``X-MCC-Identity:
   agent/payments-bot`` and was forwarded upstream (the interceptor evaluated
-  with its own service key);
+  with its own service key). That interceptor has since been removed;
 * egress proxy: one service key; ``actor=agent/egress`` (the mandate holder)
   in the body -> EXECUTED, upstream +1;
 * main.py: the token subject ``agent/<session_id>`` was caller-chosen, and B
@@ -34,11 +34,10 @@ import json
 import os
 import tempfile
 import uuid
-from typing import Any, Dict, List
 
 import httpx
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 
 from examples._demo_server import DemoServer, free_port
 from mcc_core.agent_identity import (
@@ -53,18 +52,6 @@ from mcc_core.agent_identity import (
 from tests._agent_credentials import derived_agent_key, module_headers, module_key
 
 SHARED = "demo-key"          # the module apps' shared tenant/service key (never registered)
-
-
-def _sink():
-    seen: List[Dict[str, Any]] = []
-    app = FastAPI()
-
-    @app.api_route("/{path:path}", methods=["GET", "POST"])
-    async def sink(request: Request, path: str):
-        if request.method != "GET":
-            seen.append({"path": path, "headers": {k.lower() for k in request.headers}})
-        return {"ok": True}
-    return app, seen
 
 
 def _lines(path: str) -> int:
@@ -89,14 +76,12 @@ PAYMENT = {"amount": 1000, "currency": "usd", "source": "acct-1", "beneficiary_i
 
 
 # ======================================================================
-# 1 + 3. gateway/app.py /evaluate and the MVP interceptor in front of it
+# 1. gateway/app.py /evaluate
 # ======================================================================
 
 @pytest.fixture(scope="module")
 def gw():
     import gateway.app as gwmod
-    # Enforcement (inline) mode: in observe mode the interceptor is
-    # deliberately transparent and blocks nothing, identity or not.
     saved = gwmod.settings.mode
     gwmod.settings.mode = "inline"
     port = free_port()
@@ -157,125 +142,6 @@ def test_gateway_evaluate_rejection_leaves_the_idempotency_key_usable(gw):
     ok = _evaluate(base, module_headers("agent/payments-bot"), "agent/payments-bot", idem=k)
     assert ok.status_code == 200 and ok.json()["decision"] == "ALLOW"
     assert ok.json()["decision_token"]["sub"] == "agent/payments-bot"
-
-
-@pytest.fixture(scope="module")
-def interceptor(gw):
-    from interceptors.egress_proxy import (
-        ActionMapper, EgressGovernor, Route, build_decide_via_http, build_gate_from_health,
-        build_proxy_app)
-    from mcc_core.agent_identity import agent_registry_from_env
-    _, base = gw
-    up, seen = _sink()
-    up_port, px_port = free_port(), free_port()
-    gov = EgressGovernor(
-        mapper=ActionMapper([Route(action="send_payment", method="POST", host="*", path="*charge*")]),
-        decide=build_decide_via_http(base, SHARED), gate=build_gate_from_health(base),
-        agent_credentials=agent_registry_from_env(os.environ), tenant_id="pilot",
-        identity_mode=AGENT_IDENTITY_STRICT)
-    servers = [DemoServer(up, up_port),
-               DemoServer(build_proxy_app(gov, upstream_base=f"http://127.0.0.1:{up_port}"), px_port)]
-    for s in servers:
-        s.start()
-    yield f"http://127.0.0.1:{px_port}", seen, base
-    for s in reversed(servers):
-        s.stop()
-
-
-def _charge(px, headers):
-    return httpx.post(f"{px}/charge", json=dict(PAYMENT), headers=headers, timeout=15)
-
-
-def test_interceptor_refuses_callers_without_their_own_credential(gw, interceptor):
-    gwmod, _ = gw
-    px, seen, _ = interceptor
-    audit = gwmod.gateway.audit.path
-    before_up, before_audit = len(seen), _lines(audit)
-    for headers in ({}, {"x-mcc-identity": "agent/payments-bot"},
-                    {"x-mcc-agent-key": SHARED, "x-mcc-identity": "agent/payments-bot"},
-                    {"x-mcc-agent-key": "not-registered"}):
-        r = _charge(px, headers)
-        assert r.status_code == 401 and r.headers["x-mcc-decision"] == "DENY", headers
-    r = _charge(px, {"x-mcc-agent-key": module_key("agent/revoked")})
-    assert r.status_code == 403
-    assert len(seen) == before_up and _lines(audit) == before_audit   # gateway never asked
-
-
-def test_interceptor_binds_identity_to_the_authenticated_principal(gw, interceptor):
-    px, seen, _ = interceptor
-    before = len(seen)
-    r = _charge(px, {"x-mcc-agent-key": module_key("agent/b"), "x-mcc-identity": "agent/payments-bot"})
-    assert r.status_code == 403 and "AGENT_PRINCIPAL_MISMATCH" in r.headers["x-mcc-reason"]
-    r = _charge(px, {"x-mcc-agent-key": module_key("agent/b")})          # b holds no mandate
-    assert r.status_code == 403 and r.headers["x-mcc-decision"] == "ESCALATE"
-    assert len(seen) == before
-    # positive control: payments-bot with ITS OWN key is forwarded, and the
-    # credential header never reaches the upstream.
-    r = _charge(px, {"x-mcc-agent-key": module_key("agent/payments-bot"),
-                     "x-mcc-identity": "agent/payments-bot"})
-    assert r.status_code == 200 and r.headers["x-mcc-decision"] == "ALLOW"
-    assert len(seen) == before + 1 and "x-mcc-agent-key" not in seen[-1]["headers"]
-
-
-def test_interceptor_service_key_cannot_mint_authority_even_in_legacy_header_mode(gw, interceptor):
-    from interceptors.egress_proxy import (
-        ActionMapper, EgressGovernor, OutboundRequest, Route, build_decide_via_http,
-        build_gate_from_health)
-    import asyncio
-    _, base = gw
-    gov = EgressGovernor(
-        mapper=ActionMapper([Route(action="send_payment", method="POST", host="*", path="*charge*")]),
-        decide=build_decide_via_http(base, SHARED), gate=build_gate_from_health(base),
-        identity_mode=AGENT_IDENTITY_LEGACY)
-    out = asyncio.run(gov.govern(OutboundRequest(
-        method="POST", url="http://up/charge", headers={"x-mcc-identity": "agent/payments-bot"},
-        body=dict(PAYMENT))))
-    # the strict gateway refuses the interceptor's service key for every identity
-    assert not out.forward
-
-
-def test_interceptor_refuses_another_tenants_credential_before_any_decision():
-    from interceptors.egress_proxy import ActionMapper, EgressGovernor, OutboundRequest, Route
-    import asyncio
-    called = []
-
-    async def decide(payload, **kw):
-        called.append((payload, kw))
-        return {"decision": "ALLOW", "enforce": True}
-    reg = AgentCredentialRegistry.from_config({"agents": [
-        {"credential_id": "1", "tenant_id": "pilot", "principal_id": "agent/a",
-         "key_sha256": hash_agent_key("k-a"), "status": "active"},
-        {"credential_id": "2", "tenant_id": "tenant-other", "principal_id": "agent/a",
-         "key_sha256": hash_agent_key("k-a-other"), "status": "active"}]})
-    gov = EgressGovernor(mapper=ActionMapper([Route(action="send_payment", method="POST", host="*",
-                                                    path="*charge*")]),
-                         decide=decide, gate=None, agent_credentials=reg, tenant_id="pilot",
-                         identity_mode=AGENT_IDENTITY_STRICT)
-
-    def go(headers):
-        return asyncio.run(gov.govern(OutboundRequest(method="POST", url="http://up/charge",
-                                                      headers=headers, body=dict(PAYMENT))))
-    out = go({"x-mcc-agent-key": "k-a-other", "x-mcc-identity": "agent/a"})
-    assert not out.forward and called == []              # same principal name, other tenant
-    out = go({"x-mcc-agent-key": "k-a"})
-    assert called and called[-1][1].get("credential") == "k-a"   # forwarded as ITSELF
-
-
-def test_interceptor_without_a_registry_fails_closed(gw):
-    from interceptors.egress_proxy import ActionMapper, EgressGovernor, OutboundRequest, Route
-    import asyncio
-    called = []
-
-    async def decide(payload, **kw):
-        called.append(payload)
-        return {"decision": "ALLOW", "enforce": True}
-    gov = EgressGovernor(mapper=ActionMapper([Route(action="send_payment", method="POST", host="*",
-                                                    path="*charge*")]),
-                         decide=decide, gate=None, identity_mode=AGENT_IDENTITY_STRICT)
-    out = asyncio.run(gov.govern(OutboundRequest(
-        method="POST", url="http://up/charge",
-        headers={"x-mcc-agent-key": module_key("agent/payments-bot")}, body=dict(PAYMENT))))
-    assert not out.forward and "AGENT_IDENTITY_UNAVAILABLE" in out.reason and called == []
 
 
 # ======================================================================

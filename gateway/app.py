@@ -6,7 +6,7 @@
     The gate enforces.
     The audit chain records.
 
-This is the thin service an interceptor calls on the execution path:
+This is the thin decision service an enforcement point calls:
 
     POST /evaluate  {identity, action, context}
                  -> {decision, reason, signature, audit_id, ...}
@@ -18,7 +18,7 @@ log *before* any authority is released.
 
 Two modes:
 
-* ``inline``  — the interceptor enforces the verdict (DENY blocks).
+* ``inline``  — the enforcement point must enforce the verdict (DENY blocks).
 * ``observe`` — verdicts are computed and recorded but not enforced; the
                 response carries ``enforce=false`` so a drop-in can be run in
                 shadow before it is allowed to block real traffic.

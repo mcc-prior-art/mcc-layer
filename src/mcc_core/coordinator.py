@@ -169,7 +169,7 @@ class EnforcementCoordinator:
         # F1: a tenant-bound coordinator (the gateway's) re-verifies consensus
         # votes against the token's signed tenant_id and consumes a challenge
         # only if it was issued for that tenant. Unscoped embedders (egress
-        # proxy runtime, MVP interceptor, main.py) keep the previous binding;
+        # proxy runtime, main.py) keep the previous binding;
         # a tenant-scoped challenge is never consumable by them.
         self.bind_consensus_tenant = bind_consensus_tenant
         # Optional actuation-time revocation re-check: a mandate revoked between

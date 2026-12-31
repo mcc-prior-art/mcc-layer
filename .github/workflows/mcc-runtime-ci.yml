@@ -1319,20 +1319,12 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Egress proxy end-to-end smoke (ALLOW / CONSTRAIN / DENY / ESCALATE)
-        run: |
-          # Boots upstream + gateway + egress proxy on loopback and drives the
-          # full scenario through the proxy. The script asserts ALLOW passes,
-          # CONSTRAIN rewrites the body to the mandate cap, and DENY/ESCALATE
-          # are blocked before reaching upstream — exiting non-zero on any miss.
-          python examples/egress_proxy_demo.py
-
       - name: Transaction governance end-to-end smoke (idempotency + velocity)
         run: |
-          # Boots upstream + gateway + coordinator-backed egress proxy and drives
-          # the full a-h ordering: a payment executes once, a duplicate
-          # idempotency key never executes again, and four valid payments cannot
-          # bypass the cumulative velocity ceiling. Exits non-zero on any miss.
+          # Boots upstream + gateway and drives /mandates/execute through the full
+          # a-h ordering: a payment executes once, a duplicate idempotency key
+          # never executes again, and individually valid payments cannot bypass
+          # the cumulative velocity ceiling. Exits non-zero on any miss.
           python examples/transaction_governance_demo.py
 
       - name: Governance HTTP end-to-end smoke (mandates + approvals)
@@ -1364,7 +1356,7 @@ jobs:
           # Regression guard for the embedded-server lifecycle: run every demo
           # repeatedly and fail on any non-zero exit, SIGSEGV (exit 139), or hang.
           # Deterministic and bounded (per-run timeout); no retries or masking.
-          # 5 demos x 3 = 15 sequential executions (~30s).
+          # 4 demos x 3 = 12 sequential executions (~25s).
           bash scripts/smoke_stress.sh 3
 
       - name: Validate the pilot Docker Compose configuration
