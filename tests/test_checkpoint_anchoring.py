@@ -475,8 +475,8 @@ def _reset_gateway_audit(gw):
     Path(audit_path).parent.mkdir(parents=True, exist_ok=True)
     if Path(audit_path).exists():
         Path(audit_path).unlink()
-    if Path(audit_path + ".lock").exists():
-        Path(audit_path + ".lock").unlink()
+    for sidecar in (".lock", ".head"):
+        Path(audit_path + sidecar).unlink(missing_ok=True)
     return audit_path
 
 
