@@ -708,8 +708,10 @@ IDEM_CACHE_MAX_ENTRIES = 10_000
 class MCC:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
-        # key -> (expires_at_unix, response); entries live no longer than a token
-        self._idem_cache: Dict[str, tuple] = {}
+        # (tenant, principal, idempotency_key) ->
+        #     (expires_at_unix, (operation_digest, response));
+        # entries live no longer than a token
+        self._idem_cache: Dict[tuple, tuple] = {}
         self.opa = OPAAdapter(
             base_url=settings.opa_url,
             data_path=settings.opa_data_path,
@@ -789,37 +791,91 @@ class MCC:
     def _trace(self, session_id: str) -> str:
         return hashlib.sha256((session_id + str(uuid.uuid4())).encode()).hexdigest()[:12]
 
-    def _idem_get(self, key: str) -> Optional[EvaluateResponse]:
+    @staticmethod
+    def _operation_digest(req: EvaluateRequest) -> Optional[str]:
+        """The operation an idempotency key stands for: the exact action,
+        resource and args, in the canonical form the decision token signs.
+        ``None`` when the args cannot be canonicalized: such a request is
+        never served from the cache and never stored in it."""
+        try:
+            return hash_payload({"action": req.intent, "resource": req.resource,
+                                 "args": req.args})
+        except Exception:
+            return None
+
+    def _idem_get(self, key: tuple) -> Optional[tuple]:
+        """The live ``(operation_digest, response)`` stored for ``key``."""
         entry = self._idem_cache.get(key)
         if entry is None:
             return None
-        expires_at, cached = entry
+        expires_at, stored = entry
         if time.time() >= expires_at:
             self._idem_cache.pop(key, None)
             return None
-        return cached
+        return stored
 
-    def _idem_put(self, key: str, result: EvaluateResponse) -> None:
+    async def _idem_conflict(self, *, tenant: str, req: EvaluateRequest, trace_id: str,
+                             digest: Optional[str]) -> EvaluateResponse:
+        """The key already stands for a DIFFERENT operation: DENY, no token.
+        The stored entry is left as it is, so the original operation keeps
+        its answer. The refusal is audited; an unwritable audit log does not
+        change it."""
+        reason = ("IDEMPOTENCY_KEY_CONFLICT: idempotency_key was already used for a "
+                  "different operation; fail-closed")
+        try:
+            async with self._lock:
+                self.audit.append(
+                    {
+                        "tenant": tenant,
+                        "session_id": req.session_id,
+                        "intent": req.intent,
+                        "operation_digest": digest,
+                        "decision": Decision.DENY.value,
+                        "reason": reason,
+                        "trace_id": trace_id,
+                        "policy_engine": "idempotency",
+                        "policy_ref": "idempotency-conflict",
+                    }
+                )
+        except Exception:
+            logger.error("audit write failed on idempotency conflict | trace=%s", trace_id)
+        DECISIONS.labels(decision=Decision.DENY.value).inc()
+        logger.warning("DENY | intent=%s | trace=%s | reason=%s", req.intent, trace_id, reason)
+        return EvaluateResponse(
+            decision=Decision.DENY,
+            trace_id=trace_id,
+            reason=reason,
+            policy_engine="idempotency",
+            policy_ref="idempotency-conflict",
+        )
+
+    def _idem_put(self, key: tuple, digest: str, result: EvaluateResponse) -> None:
         if len(self._idem_cache) >= IDEM_CACHE_MAX_ENTRIES:
             now = time.time()
             for stale in [k for k, (exp, _) in self._idem_cache.items() if exp <= now]:
                 self._idem_cache.pop(stale, None)
             while len(self._idem_cache) >= IDEM_CACHE_MAX_ENTRIES:
                 self._idem_cache.pop(next(iter(self._idem_cache)))
-        self._idem_cache[key] = (time.time() + settings.token_ttl_seconds, result)
+        self._idem_cache[key] = (time.time() + settings.token_ttl_seconds, (digest, result))
 
     async def evaluate(self, tenant: str, req: EvaluateRequest,
                        actor: Optional[str] = None) -> EvaluateResponse:
         trace_id = self._trace(req.session_id)
         actor = actor or f"agent/{req.session_id}"
         # F1b: the response cache is per (tenant, PRINCIPAL, key) -- a cached
-        # decision token is never served to another principal.
-        idem_cache_key = f"{tenant}:{actor}:{req.idempotency_key}"
+        # decision token is never served to another principal. A tuple, not a
+        # joined string: ids and keys may themselves contain the separator.
+        idem_cache_key = (tenant, actor, req.idempotency_key)
+        # The cached answer is valid ONLY for the operation it was given for.
+        operation_digest = self._operation_digest(req) if req.idempotency_key else None
 
         if req.idempotency_key:
-            cached = self._idem_get(idem_cache_key)
-            if cached is not None:
-                return cached
+            stored = self._idem_get(idem_cache_key)
+            if stored is not None:
+                if operation_digest is None or stored[0] != operation_digest:
+                    return await self._idem_conflict(
+                        tenant=tenant, req=req, trace_id=trace_id, digest=operation_digest)
+                return stored[1]
 
         violation = (_payment_amount_violation(req.args)
                      if req.intent == "send_payment" else None)
@@ -963,8 +1019,15 @@ class MCC:
             quorum=quorum_evidence,
         )
 
-        if req.idempotency_key:
-            self._idem_put(idem_cache_key, result)
+        if req.idempotency_key and operation_digest is not None:
+            # Re-checked with no await before the store: a concurrent request
+            # may have claimed the key for another operation while this one was
+            # being evaluated. This request's token is then never released.
+            stored = self._idem_get(idem_cache_key)
+            if stored is not None and stored[0] != operation_digest:
+                return await self._idem_conflict(
+                    tenant=tenant, req=req, trace_id=trace_id, digest=operation_digest)
+            self._idem_put(idem_cache_key, operation_digest, result)
 
         DECISIONS.labels(decision=result.decision.value).inc()
 
