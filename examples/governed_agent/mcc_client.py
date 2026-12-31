@@ -142,6 +142,8 @@ class GovernedMCCClient:
         # Approval bounds: None keeps ApprovalService's own defaults.
         approval_max_ttl_seconds: Optional[int] = None,
         approval_require_review: bool = False,
+        # Requests one actor may open per window. None: no limit.
+        approval_request_limit: Optional[VelocityLimit] = None,
         # Extra fields for the audit record of a decision that never reaches
         # the coordinator: ``(proposed, reason) -> dict``. They are written to
         # an append-only chain, so they must not carry raw request values.
@@ -163,10 +165,12 @@ class GovernedMCCClient:
             trusted_keys={signing_key.kid: signing_key.public_key()}, audience=audience,
             nonce_registry=nonce_registry or InMemoryNonceRegistry(), policy_hash=policy_hash)
         self._velocity_limits = list(velocity_limits or [])
+        velocity_registry = velocity_registry or InMemoryVelocityRegistry()
         self.approvals = ApprovalService(
             approval_registry or InMemoryApprovalRegistry(), SigningKey.generate("mcc-demo-approver"),
             authority_policy=authority_policy, audit=self.audit,
             require_review=approval_require_review,
+            request_limit=approval_request_limit, request_limit_registry=velocity_registry,
             **({} if approval_max_ttl_seconds is None
                else {"max_ttl_seconds": approval_max_ttl_seconds}))
 
@@ -194,7 +198,7 @@ class GovernedMCCClient:
         self.coordinator = EnforcementCoordinator(
             gate=self.gate,
             idempotency=idempotency_registry or InMemoryIdempotencyRegistry(),
-            velocity=velocity_registry or InMemoryVelocityRegistry(),
+            velocity=velocity_registry,
             audit=self.audit, profiles=ProfileRegistry(),
             velocity_limits_for=lambda action: self._velocity_limits,
             approvals=self.approvals,

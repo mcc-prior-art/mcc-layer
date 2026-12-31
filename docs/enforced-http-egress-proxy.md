@@ -187,8 +187,9 @@ approval or challenge is consumed.
   requests, `ESCALATE`, consensus rounds, upstream and dependency failures, and
   requests stopped before the service (authentication, malformed schema or
   correlation id).
-- `ESCALATE` is not limited: an agent without a mandate can still open many
-  approval requests.
+- `ESCALATE` has its own limit on approval requests
+  (`MCC_APPROVAL_MAX_REQUESTS`, `docs/ESCALATE_APPROVAL.md`). An answer refused
+  by that limit is a `DENY` and counts here.
 - Requests in flight hold a slot, so the limit also bounds how many requests
   one principal can have in flight. Set it above the real concurrency.
 - The audit chain gets one `egress_request_refused` record per window for the

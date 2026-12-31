@@ -278,6 +278,7 @@ class EgressRuntime:
         # (raises) if set but the file is missing/malformed.
         from mcc_core import (
             approval_max_ttl_from_env,
+            approval_request_limit_from_env,
             approval_require_review_from_env,
             authority_policy_from_env,
         )
@@ -312,6 +313,7 @@ class EgressRuntime:
             tenant_id=settings.tenant_id,
             decision_audit_details=_decision_audit_details,
             approval_max_ttl_seconds=approval_max_ttl_from_env(env),
+            approval_request_limit=approval_request_limit_from_env(env),
             approval_require_review=approval_require_review_from_env(
                 env, has_authority_policy=authority_policy is not None),
         )

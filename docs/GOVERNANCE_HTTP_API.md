@@ -157,7 +157,8 @@ Operator workflow:
    is rejected with **HTTP 422** `INVALID_ACTION_NAME`, again with no request
    created (R4). A `ttl_seconds` above the server's ceiling
    (`MCC_APPROVAL_MAX_TTL_SECONDS`, default 3600) is rejected with **HTTP 422**
-   `INVALID_TTL`. An omitted `policy_hash` is bound to the gateway's current one.
+   `INVALID_TTL`. An agent that opened too many requests gets **HTTP 429**
+   `APPROVAL_LIMIT_EXCEEDED` (`docs/ESCALATE_APPROVAL.md`). An omitted `policy_hash` is bound to the gateway's current one.
 2. An operator reads `GET /approvals/{id}/review` and `approve`s with its
    `review_digest` (returns a scoped, signed, single-use
    approval mandate) or `deny`s (terminal). **Approval does not execute.**

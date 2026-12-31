@@ -32,14 +32,16 @@ import copy
 import json
 import os
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Any, Dict, Mapping, Optional
 
 from .authority_policy import AuthorityPolicy
 from .mandate import issue_mandate
+from .profiles import VelocityDescriptor
 from .signing import SigningKey, hash_action, hash_document, hash_payload
 from .trusted_time import LocalTimeSource, TimeTrustError, TrustedTimeSource
+from .velocity import VelocityLimit
 
 DEFAULT_TTL_SECONDS = 300
 # Server-side ceiling on the validity window a requester may ask for. The
@@ -47,6 +49,9 @@ DEFAULT_TTL_SECONDS = 300
 # mandate inherits it, so without a ceiling the agent chose how long the
 # human's authority stays exercisable.
 DEFAULT_MAX_TTL_SECONDS = 3600
+# Approval requests one actor may open per window (see ``approval_request_limit_from_env``).
+DEFAULT_MAX_REQUESTS = 30
+DEFAULT_REQUEST_WINDOW_SECONDS = 600
 REVIEW_SCHEMA = "mcc-approval-review/1"
 DEFAULT_OP_TIMEOUT_SECONDS = 0.5
 
@@ -90,6 +95,19 @@ class ApprovalRecord:
 
 class ApprovalTTLError(ValueError):
     """The requested approval validity window is outside the server's bounds."""
+
+
+class ApprovalRequestLimitError(Exception):
+    """The actor opened too many approval requests in the window. No request
+    was created. ``retry_after`` is an upper bound in seconds."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__("APPROVAL_LIMIT_EXCEEDED: too many approval requests; retry later")
+        self.retry_after = retry_after
+
+
+class ApprovalLimitUnavailable(RuntimeError):
+    """The request limit could not be checked; no request was created."""
 
 
 class ApprovalReviewError(ValueError):
@@ -444,6 +462,45 @@ def approval_max_ttl_from_env(env: Optional[Mapping[str, str]] = None) -> int:
     return value
 
 
+def approval_request_limit(max_requests: int, window_seconds: int) -> VelocityLimit:
+    return VelocityLimit(name="approval-requests", window_seconds=window_seconds,
+                         max_count=max_requests, aggregate_by=("tenant", "actor"))
+
+
+def approval_request_limit_from_env(
+    env: Optional[Mapping[str, str]] = None,
+) -> Optional[VelocityLimit]:
+    """How many approval requests one actor may open per window.
+
+    ``MCC_APPROVAL_MAX_REQUESTS`` (default 30) in any
+    ``MCC_APPROVAL_REQUEST_WINDOW_SECONDS`` (default 600). ``0`` requests means
+    no limit (returns None) and is refused in enforcement mode."""
+    from .deployment_mode import is_enforcement_mode
+
+    env = os.environ if env is None else env
+
+    def read(name: str, default: int, minimum: int) -> int:
+        raw = env.get(name, "").strip()
+        if not raw:
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            value = -1
+        if value < minimum:
+            raise ApprovalConfigError(f"{name}={raw!r} is not an integer >= {minimum}")
+        return value
+
+    count = read("MCC_APPROVAL_MAX_REQUESTS", DEFAULT_MAX_REQUESTS, 0)
+    window = read("MCC_APPROVAL_REQUEST_WINDOW_SECONDS", DEFAULT_REQUEST_WINDOW_SECONDS, 1)
+    if count == 0:
+        if is_enforcement_mode(env):
+            raise ApprovalConfigError(
+                "MCC_APPROVAL_MAX_REQUESTS=0 (no limit) is not allowed in enforcement mode")
+        return None
+    return approval_request_limit(count, window)
+
+
 def approval_require_review_from_env(
     env: Optional[Mapping[str, str]] = None, *, has_authority_policy: bool = False,
 ) -> bool:
@@ -512,7 +569,11 @@ class ApprovalService:
                  time_source: Optional[TrustedTimeSource] = None,
                  max_ttl_seconds: int = DEFAULT_MAX_TTL_SECONDS,
                  require_review: bool = False,
-                 audit: Optional[Any] = None) -> None:
+                 audit: Optional[Any] = None,
+                 request_limit: Optional[VelocityLimit] = None,
+                 request_limit_registry: Optional[Any] = None) -> None:
+        if request_limit is not None and request_limit_registry is None:
+            raise ApprovalConfigError("request_limit needs a request_limit_registry")
         if isinstance(max_ttl_seconds, bool) or not isinstance(max_ttl_seconds, int) \
                 or max_ttl_seconds < 1:
             raise ApprovalConfigError(
@@ -530,6 +591,10 @@ class ApprovalService:
         # unless the decision was durably recorded first (audit-before-
         # authority). Records carry digests only, never the raw payload.
         self.audit = audit
+        # Optional ceiling on requests per actor, counted in a velocity
+        # registry. An approver flooded with requests stops reading them.
+        self.request_limit = request_limit
+        self._request_limit_registry = request_limit_registry
         # Independent authority-side policy (PROPOSAL != PERMISSION): when set,
         # ``approve()`` below REQUIRES this policy's own ALLOW before minting a
         # mandate -- the caller of approve() (an operator, attended or not)
@@ -592,6 +657,8 @@ class ApprovalService:
         else:
             ttl = ttl_seconds
         now = await self._resolve_now(now)
+        # Last check before a record exists: only a well-formed request counts.
+        await self._count_request(tenant_id=tenant_id, actor=actor)
         request_id = f"req-{uuid.uuid4().hex}"
         # Deep copy: a nested value the caller still holds must not be able to
         # change the stored operation after it was hashed.
@@ -627,6 +694,28 @@ class ApprovalService:
         if not await self.registry.create(rec):
             raise RuntimeError("could not create approval request")
         return request_id
+
+    async def _count_request(self, *, tenant_id: Optional[str], actor: str) -> None:
+        limit = self.request_limit
+        if limit is None:
+            return
+        descriptor = VelocityDescriptor(dimensions={"tenant": tenant_id, "actor": actor})
+        got = await self._request_limit_registry.reserve(limit, descriptor)
+        if got.reserved:
+            return
+        if not got.breaches:        # no breach reported: the registry failed
+            raise ApprovalLimitUnavailable("approval request limit unavailable; fail-closed")
+        # One audit record per actor and window, not one per blocked request.
+        notice = replace(limit, name=limit.name + "-notice", max_count=1)
+        if self.audit is not None and (
+                await self._request_limit_registry.reserve(notice, descriptor)).reserved:
+            try:
+                self.audit.append({"kind": "approval_requests_limited", "actor_id": actor,
+                                   "tenant_id": tenant_id, "max_requests": limit.max_count,
+                                   "window_seconds": limit.window_seconds})
+            except Exception:  # noqa: BLE001 - the refusal stands either way
+                pass
+        raise ApprovalRequestLimitError(limit.window_seconds)
 
     async def get(self, request_id: str, *, now: Optional[int] = None) -> Optional[ApprovalRecord]:
         # A read/observability path, not a grant or exercise of authority:

@@ -135,6 +135,17 @@ groups:
             until they leave the window. Find it in the audit chain
             (error_code REFUSAL_LIMIT_EXCEEDED). Runbook: ELEVATED_DENY_RATE.
 
+      - alert: MCCApprovalLimitReached
+        expr: increase(mcc_approval_limited_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An agent reached the approval request limit"
+          description: >
+            One principal opened too many approval requests. Find it in the audit
+            chain (kind approval_requests_limited). Runbook: ELEVATED_DENY_RATE.
+
       - alert: MCCFailClosedDependency
         expr: increase(mcc_failclosed_dependency_total[5m]) > 0
         for: 0m

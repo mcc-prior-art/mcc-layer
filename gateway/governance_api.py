@@ -404,7 +404,11 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
         if bad_action:
             # R4: a controlled rejection before any record exists.
             raise HTTPException(status_code=422, detail="INVALID_ACTION_NAME: " + bad_action)
-        from mcc_core.approvals import ApprovalTTLError
+        from mcc_core.approvals import (
+            ApprovalLimitUnavailable,
+            ApprovalRequestLimitError,
+            ApprovalTTLError,
+        )
         try:
             out = await service.create_approval(
                 actor=req.actor, action=req.action, resource=req.resource,
@@ -425,6 +429,11 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
             raise HTTPException(status_code=403, detail=str(exc))
         except ApprovalTTLError as exc:
             raise HTTPException(status_code=422, detail=f"INVALID_TTL: {exc}")
+        except ApprovalRequestLimitError as exc:
+            raise HTTPException(status_code=429, detail=str(exc),
+                                headers={"Retry-After": str(exc.retry_after)})
+        except ApprovalLimitUnavailable:
+            raise HTTPException(status_code=503, detail="APPROVAL_LIMIT_UNAVAILABLE")
         return ApprovalCreateResponse(**out)
 
     @app.get("/approvals/{request_id}", response_model=ApprovalStatusResponse)
@@ -583,6 +592,7 @@ def build_governance_service(
         SigningKey,
         VelocityLimit,
         approval_max_ttl_from_env,
+        approval_request_limit_from_env,
         approval_registry_from_env,
         approval_require_review_from_env,
         challenge_registry_from_env,
@@ -644,12 +654,15 @@ def build_governance_service(
     from mcc_core import authority_policy_from_env
 
     authority_policy = authority_policy_from_env(env)
+    velocity_registry = velocity_registry_from_env(env)
     approvals = ApprovalService(approval_registry_from_env(env), approver_key,
                                 authority_policy=authority_policy, time_source=time_source,
                                 max_ttl_seconds=approval_max_ttl_from_env(env),
                                 require_review=approval_require_review_from_env(
                                     env, has_authority_policy=authority_policy is not None),
-                                audit=audit)
+                                audit=audit,
+                                request_limit=approval_request_limit_from_env(env),
+                                request_limit_registry=velocity_registry)
 
     limits = {pat: [VelocityLimit.from_config(i) for i in items]
               for pat, items in PILOT_VELOCITY.items()}
@@ -763,7 +776,7 @@ def build_governance_service(
 
     coordinator = EnforcementCoordinator(
         gate=gate, idempotency=idempotency_registry_from_env(env),
-        velocity=velocity_registry_from_env(env), audit=audit,
+        velocity=velocity_registry, audit=audit,
         profiles=ProfileRegistry.default_pilot(), velocity_limits_for=limits_for,
         revocation_registry=revocation, approvals=approvals,
         consensus_verifier=consensus_verifier, require_consensus=require_consensus,

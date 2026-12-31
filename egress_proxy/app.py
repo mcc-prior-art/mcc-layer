@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 
-from mcc_core import RUNTIME_VERSION
+from mcc_core import RUNTIME_VERSION, ApprovalRequestLimitError
 from mcc_core.deployment_mode import is_enforcement_mode
 
 from examples.governed_agent.agent import Agent, ProposedAction
@@ -267,7 +267,14 @@ class EgressService:
             # Open an approval bound to this exact operation; the caller has the
             # operator approve it and resubmits with approval_id (+ votes in
             # consensus mode). Approval state lives in the runtime, not the proxy.
-            rid = await self.rt.client.request_approval(p)
+            try:
+                rid = await self.rt.client.request_approval(p)
+            except ApprovalRequestLimitError:
+                # DENY, so it also counts towards the refusal limit.
+                code = ErrorCode.APPROVAL_LIMIT_EXCEEDED
+                return self._resp(Outcome.DENY, reason=safe_message(code), error_code=code,
+                                  action_hash=ah, audit_ref=r.audit_ref,
+                                  correlation_id=correlation_id), 429
             return self._resp(
                 Outcome.ESCALATE, reason=safe_message(ErrorCode.ESCALATION_REQUIRED),
                 error_code=ErrorCode.ESCALATION_REQUIRED,
@@ -461,8 +468,12 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
         body, status = await service.handle(req)
         response.status_code = status
         if status == 429:
-            # Upper bound: by then every counted refusal has left the window.
-            response.headers["Retry-After"] = str(cfg.refusal_window_seconds)
+            # Upper bound: by then everything counted has left the window.
+            limit = service.rt.client.approvals.request_limit
+            response.headers["Retry-After"] = str(
+                limit.window_seconds
+                if body.error_code == ErrorCode.APPROVAL_LIMIT_EXCEEDED.value
+                else cfg.refusal_window_seconds)
         if body.correlation_id:
             response.headers["X-MCC-Correlation-Id"] = body.correlation_id
         return body
