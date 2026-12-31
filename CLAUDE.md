@@ -343,7 +343,7 @@ mcc-layer/
 │   └── outbound_executor.py   ← OutboundHTTPExecutor: the governed side effect (real POST; refuses unsigned/ungoverned)
 ├── egress_proxy/              ← enforced outbound HTTP egress proxy (enforcement adapter; embeds the runtime, no parallel engine)
 │   ├── app.py                 ← POST /v1/http/execute + /v1/approvals/* + /health + /ready; build_app(settings) factory; four outcomes
-│   ├── canonical_action.py    ← flat canonical HTTP action + hash_payload binding; reconstruct; clamp-stable (no stale body hash)
+│   ├── canonical_action.py    ← flat canonical HTTP action + hash_payload binding; reconstruct (query re-encoded; the rebuilt URL must canonicalize back to the authorized action, else refused); clamp-stable (no stale body hash)
 │   ├── ssrf.py                ← destination safety: scheme/creds/port + loopback/link-local/multicast/private/CGNAT rejection; global-only default
 │   ├── secure_transport.py    ← strict TLS context (+ in-memory CA / mTLS client identity via 0600 temp) + IP-pinned httpcore backend (SNI, peer-IP) + redirect validation/stripping
 │   ├── credentials.py         ← governed credential references: scope binding, in-memory/env providers, typed redacted material; secrets resolved only in the executor
@@ -521,7 +521,7 @@ mcc-layer/
     ├── examples/test_pilot_reference_integration.py ← outbound-HTTP reference: four paths + re-consensus + no-bypass + Redis fail-closed
     ├── _egress_harness.py     ← egress test harness: live upstream + evaluator pool + build_app driver
     ├── _tls_harness.py        ← deterministic local CA + cert minter + HTTPS server runner (offline TLS tests)
-    ├── test_egress_canonical.py ← canonicalization/hash binding: equivalence-stable, tamper-sensitive, clamp re-canonicalizes
+    ├── test_egress_canonical.py ← canonicalization/hash binding: equivalence-stable, tamper-sensitive, clamp re-canonicalizes; rebuilt URL carries exactly the signed query (encoded &, =, #, +, %, CR/LF)
     ├── test_egress_ssrf.py    ← SSRF: loopback/private/link-local/multicast/IPv6/CGNAT/metadata/rebinding/creds/scheme/port fail-closed
     ├── test_egress_https.py   ← HTTPS: valid TLS executes; expired/self-signed/untrusted/wrong-host rejected; HTTP rejected; peer-IP pin; mixed DNS
     ├── test_egress_redirects.py ← redirects: downgrade/private/creds/loop/max rejected; cross-origin sensitive-header stripping

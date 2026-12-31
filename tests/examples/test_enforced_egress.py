@@ -6,6 +6,8 @@ fail-closed. The upstream records exactly what it received, so we can prove that
 denied/escalated/original-constrained actions never reach it.
 """
 
+import json
+
 import pytest
 
 from egress_proxy.executor import UnauthorizedExecution
@@ -221,3 +223,14 @@ def test_redis_unavailable_fails_closed_zero_upstream():
                 transaction_id="t", idempotency_key="i", challenge_id=r1["challenge_id"],
                 votes=votes).json()
     assert not r["executed"] and hz.seen == [] and hz.executor.count() == 0
+
+
+# ----------------------------- signed query == sent query -----------------------------
+
+def test_encoded_separators_do_not_add_parameters_at_the_upstream():
+    """The signed action has ONE query parameter; the upstream must receive one."""
+    hz = EgressHarness(require_consensus=False)
+    r = hz.post(method="POST", url=hz.url("/charge?note=1%26amount%3D1000000"), body={"amount": 1},
+                actor="agent/egress", transaction_id="tq", idempotency_key="iq").json()
+    assert r["executed"] is True and r["upstream_status"] == 200
+    assert json.loads(r["upstream_body"])["query"] == [["note", "1&amount=1000000"]]

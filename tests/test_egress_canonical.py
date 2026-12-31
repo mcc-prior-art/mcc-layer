@@ -1,5 +1,7 @@
 """Canonical HTTP action binding: deterministic, equivalence-stable, tamper-sensitive."""
 
+from urllib.parse import parse_qsl, urlsplit
+
 import pytest
 
 from egress_proxy.canonical_action import (
@@ -61,6 +63,42 @@ def test_reconstruct_roundtrip_json():
     assert method == "POST" and url == "http://up:8/charge?a=1"
     assert headers == {"content-type": "application/json"}
     assert body == {"amount": 10, "currency": "USD"}
+
+
+# The canonical query stores decoded pairs. Joining them without encoding turned
+# ONE signed parameter into several, or cut the query short.
+@pytest.mark.parametrize("query,signed", [
+    ("note=1%26amount%3D1000000", [["note", "1&amount=1000000"]]),
+    ("a%26b=1", [["a&b", "1"]]),
+    ("a%3Db=1", [["a=b", "1"]]),
+    ("a=x%23frag&b=2", [["a", "x#frag"], ["b", "2"]]),
+    ("a=1%2B1", [["a", "1+1"]]),
+    ("a=100%2525", [["a", "100%25"]]),
+    ("a=%0d%0aX-Injected:1", [["a", "\r\nX-Injected:1"]]),
+    ("a=b+c", [["a", "b c"]]),
+    ("a=%C3%A9", [["a", "\u00e9"]]),
+    ("a=&b", [["a", ""], ["b", ""]]),
+    ("a=2&a=1", [["a", "1"], ["a", "2"]]),
+])
+def test_rebuilt_url_carries_exactly_the_signed_query(query, signed):
+    a = build_canonical_action(method="GET", url=f"https://up/p?{query}")
+    assert a["query"] == signed
+    url = reconstruct_request(a)[1]
+    sent = parse_qsl(urlsplit(url).query, keep_blank_values=True)
+    assert [list(p) for p in sent] == signed
+    assert urlsplit(url).fragment == ""
+    assert action_hash(build_canonical_action(method="GET", url=url)) == action_hash(a)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("path", "/p?amount=1000000"), ("path", "/p#x"), ("host", "up/evil"),
+    ("host", "user@up"), ("scheme", "ftp"),
+])
+def test_action_that_cannot_be_rebuilt_exactly_is_refused(field, value):
+    a = build_canonical_action(method="GET", url="https://up/p?a=1")
+    a[field] = value
+    with pytest.raises(CanonicalActionError):
+        reconstruct_request(a)
 
 
 def test_clamped_json_action_recanonicalizes_identically():
