@@ -264,3 +264,17 @@ def test_consensus_cannot_authorize_an_unlisted_query_parameter(hz):
         r2 = hz.post(**fields, **extra, challenge_id=r1["challenge_id"], votes=votes)
         assert r2.status_code == 403 and not r2.json()["executed"]
     assert hz.seen == [] and hz.executor.count() == 0
+
+
+@pytest.mark.parametrize("over,code", [
+    ({"path": "/refund"}, "PATH_NOT_ALLOWED"),
+    ({"body": {"amount": 1, "total": 1_000_000}}, "BODY_NOT_ALLOWED"),
+], ids=["path", "body-field"])
+def test_unlisted_path_or_body_field_sends_nothing(over, code):
+    hz = EgressHarness(require_consensus=False, allowed_paths="/charge", allowed_body_fields="amount")
+    fields = dict(method="POST", actor="agent/egress", transaction_id="tp", idempotency_key="ip")
+    r = hz.post(url=hz.url(over.get("path", "/charge")), body=over.get("body", {"amount": 1}), **fields)
+    assert r.status_code == 403 and r.json()["error_code"] == code
+    assert hz.seen == [] and hz.executor.count() == 0
+    ok = hz.post(url=hz.url("/charge"), body={"amount": 1}, **fields).json()
+    assert ok["executed"] is True and hz.executor.count() == 1

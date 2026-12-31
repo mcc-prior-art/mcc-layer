@@ -75,6 +75,8 @@ class ErrorCode(str, Enum):
     INVALID_CORRELATION_ID = "INVALID_CORRELATION_ID"
     GOVERNANCE_DENY = "GOVERNANCE_DENY"
     QUERY_NOT_ALLOWED = "QUERY_NOT_ALLOWED"
+    PATH_NOT_ALLOWED = "PATH_NOT_ALLOWED"
+    BODY_NOT_ALLOWED = "BODY_NOT_ALLOWED"
     ESCALATION_REQUIRED = "ESCALATION_REQUIRED"
     CONSENSUS_REQUIRED = "CONSENSUS_REQUIRED"
     CONSENSUS_FAILED = "CONSENSUS_FAILED"
@@ -106,6 +108,8 @@ SAFE_MESSAGE: Dict[ErrorCode, str] = {
     ErrorCode.INVALID_CORRELATION_ID: "malformed correlation id",
     ErrorCode.GOVERNANCE_DENY: "governance denied the action",
     ErrorCode.QUERY_NOT_ALLOWED: "query parameter not allowed by the egress policy",
+    ErrorCode.PATH_NOT_ALLOWED: "URL path not allowed by the egress policy",
+    ErrorCode.BODY_NOT_ALLOWED: "request body not allowed by the egress policy",
     ErrorCode.ESCALATION_REQUIRED: "human approval required",
     ErrorCode.CONSENSUS_REQUIRED: "consensus evidence required",
     ErrorCode.CONSENSUS_FAILED: "consensus verification failed",
@@ -141,8 +145,10 @@ def safe_message(code: ErrorCode) -> str:
 # only — never for any authorization decision.
 def classify_reason(reason: Optional[str]) -> ErrorCode:
     r = (reason or "").lower()
-    if r.startswith("query_not_allowed"):
-        return ErrorCode.QUERY_NOT_ALLOWED
+    for code in (ErrorCode.PATH_NOT_ALLOWED, ErrorCode.QUERY_NOT_ALLOWED,
+                 ErrorCode.BODY_NOT_ALLOWED):
+        if r.startswith(code.value.lower()):
+            return code
     if "replay" in r or "nonce" in r or "already consumed" in r:
         return ErrorCode.NONCE_REPLAY
     if "idempot" in r:

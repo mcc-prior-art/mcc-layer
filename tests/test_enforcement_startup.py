@@ -114,7 +114,19 @@ def _main_env(pem, **over):
 
 def _egress_env(pem, **over):
     return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_EGRESS_API_KEY": AGENT_KEY,
-            "MCC_EGRESS_OPERATOR_API_KEY": OPERATOR_KEY, "MCC_EGRESS_SIGNING_KEY_PATH": pem, **over}
+            "MCC_EGRESS_OPERATOR_API_KEY": OPERATOR_KEY, "MCC_EGRESS_SIGNING_KEY_PATH": pem,
+            "MCC_EGRESS_ALLOWED_PATHS": "/charge", "MCC_EGRESS_ALLOWED_BODY_FIELDS": "amount",
+            **over}
+
+
+@pytest.mark.parametrize("name", ["MCC_EGRESS_ALLOWED_PATHS", "MCC_EGRESS_ALLOWED_BODY_FIELDS"])
+def test_the_enforcement_egress_proxy_needs_its_path_and_body_lists(name, pem, tmp_path):
+    env = _egress_env(pem)
+    del env[name]
+    r = _start("egress_proxy.app", tmp_path, **env)
+    assert r.returncode != 0 and "EnforcementConfigError" in r.stderr and name in r.stderr
+    # Set but empty is a decision ("none"), not a missing setting.
+    assert "STARTED" in _start("egress_proxy.app", tmp_path, **{**env, name: ""}).stdout
 
 
 def test_the_reported_configuration_is_refused_with_every_reason(tmp_path):

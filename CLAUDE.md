@@ -348,7 +348,7 @@ mcc-layer/
 │   ├── secure_transport.py    ← strict TLS context (+ in-memory CA / mTLS client identity via 0600 temp) + IP-pinned httpcore backend (SNI, peer-IP) + redirect validation/stripping
 │   ├── credentials.py         ← governed credential references: scope binding, in-memory/env providers, typed redacted material; secrets resolved only in the executor
 │   ├── executor.py            ← HTTPEgressExecutor: the ONLY outbound call (verified token; HTTPS-only; pinned TLS; per-hop credential resolution + mTLS; safe redirects; redacted audit)
-│   ├── runtime.py             ← embeds GovernedMCCClient (EgressAuthorityModel = AuthorityModel + query parameter names denied unless in MCC_EGRESS_ALLOWED_QUERY_PARAMS, for every identity; registries-from-env)
+│   ├── runtime.py             ← embeds GovernedMCCClient (EgressAuthorityModel = AuthorityModel + unlisted query parameter names, URL paths and JSON body fields denied for every identity (MCC_EGRESS_ALLOWED_QUERY_PARAMS / _PATHS / _BODY_FIELDS; paths and body fields: not set = any, refused in enforcement); registries-from-env)
 │   ├── observability.py       ← instrumentation only (never decides): correlation ids, stable ErrorCode taxonomy + safe messages, redacted structured events, bounded-cardinality Prometheus Metrics (isolated registry), optional/no-op OTel span (export failures swallowed+counted)
 │   ├── app.py /livez /metrics ← liveness (process-only) + Prometheus /metrics; /ready validates Redis+audit-durable+consensus+credential provider (fail-closed 503); X-MCC-Correlation-Id propagated
 │   ├── config.py / models.py  ← EgressSettings (trusted config) + strict request/response schemas (HTTPExecuteResponse.error_code = stable ErrorCode)
@@ -470,7 +470,7 @@ mcc-layer/
     │                            fail-closed (Redis/OPA down), audit chain
     ├── test_authority.py      ← mandate-driven verdicts, constraint binding, expiry, deny-by-default
     ├── test_gateway.py        ← /evaluate + signed token through the gate, observe/inline, verify/export
-    ├── test_egress_destination_policy.py ← the attacks that passed the removed MVP interceptor, against egress_proxy: other host, amount only in the query, GET/DELETE → DENY, nothing sent; an authorized action changed in host/port/path/query/method no longer matches its token; unlisted query parameter names → DENY for every identity (QUERY_NOT_ALLOWED), listed names allowed, list bound into the policy hash
+    ├── test_egress_destination_policy.py ← the attacks that passed the removed MVP interceptor, against egress_proxy: other host, amount only in the query, GET/DELETE → DENY, nothing sent; an authorized action changed in host/port/path/query/method no longer matches its token; unlisted query parameter names → DENY for every identity (QUERY_NOT_ALLOWED), listed names allowed, list bound into the policy hash; the same for URL paths (incl. dot segments, encoding, case) and JSON body fields
     ├── test_nonce.py          ← RedisNonceRegistry: atomic claim, cross-instance + concurrent replay, TTL bounds, fail-closed
     ├── test_idempotency.py    ← RESERVED/EXECUTED lifecycle, exactly-one winner, restart persistence, stale recovery, fail-closed
     ├── test_velocity.py       ← cumulative ceiling/anti-splitting, count + new-destination caps, concurrency safety, fail-closed

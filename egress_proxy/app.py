@@ -73,6 +73,8 @@ _CODE_OUTCOME = {
     ErrorCode.MANDATE_INVALID: (Outcome.DENY, 403),
     ErrorCode.GOVERNANCE_DENY: (Outcome.DENY, 403),
     ErrorCode.QUERY_NOT_ALLOWED: (Outcome.DENY, 403),
+    ErrorCode.PATH_NOT_ALLOWED: (Outcome.DENY, 403),
+    ErrorCode.BODY_NOT_ALLOWED: (Outcome.DENY, 403),
     ErrorCode.INTERNAL_ERROR: (Outcome.GOVERNANCE_UNAVAILABLE, 503),
 }
 

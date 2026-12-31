@@ -73,6 +73,8 @@ traces ever leave the process** (`safe_message(code)`).
 | `INVALID_CORRELATION_ID` | Malformed external correlation id | INVALID_REQUEST |
 | `GOVERNANCE_DENY` | Authority denied the action | DENY |
 | `QUERY_NOT_ALLOWED` | Query parameter not listed in `MCC_EGRESS_ALLOWED_QUERY_PARAMS` | DENY |
+| `PATH_NOT_ALLOWED` | URL path not listed in `MCC_EGRESS_ALLOWED_PATHS` | DENY |
+| `BODY_NOT_ALLOWED` | JSON field not listed in `MCC_EGRESS_ALLOWED_BODY_FIELDS`, or not a JSON object | DENY |
 | `ESCALATION_REQUIRED` | Human approval required first | ESCALATE |
 | `CONSENSUS_REQUIRED` | N-of-M votes must be supplied | CONSENSUS_REQUIRED |
 | `CONSENSUS_FAILED` | Consensus verification failed (threshold/veto/invalid) | DENY |

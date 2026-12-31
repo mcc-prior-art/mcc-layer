@@ -154,12 +154,26 @@ when it rebuilds the URL, so an encoded `&`, `=` or `#` inside a value cannot
 become a separate parameter. The rebuilt URL must canonicalize back to the
 authorized action; otherwise the request is refused before any connection.
 
-**Query parameters are denied unless listed.** `MCC_EGRESS_ALLOWED_QUERY_PARAMS`
-is a comma-separated list of exact, case-sensitive parameter names. A request
-with any other parameter is `DENY` (`QUERY_NOT_ALLOWED`), with or without a
-mandate; it does not become an ESCALATE. Listing a name allows **any value** for
-it, and `MCC_EGRESS_MAX_AMOUNT` limits `body.amount` only. Do not list a
-parameter the upstream treats as an amount, a recipient or a command.
+**What a request may carry.** Three deployment lists, checked before the mandate
+and for every identity. A request outside a list is `DENY`, never `ESCALATE`.
+
+| `MCC_EGRESS_…` | Not set | Set but empty | Error code |
+|---|---|---|---|
+| `ALLOWED_QUERY_PARAMS`: query parameter names | none allowed | none allowed | `QUERY_NOT_ALLOWED` |
+| `ALLOWED_PATHS`: URL paths | **any**; refused in enforcement mode | none allowed | `PATH_NOT_ALLOWED` |
+| `ALLOWED_BODY_FIELDS`: top-level JSON body fields | **any**; refused in enforcement mode | only an empty body | `BODY_NOT_ALLOWED` |
+
+- Names and paths are exact and case-sensitive, separated by commas.
+- In a path, `*` stands for exactly one whole segment
+  (`/campaigns/*/budget`). The segment may contain letters, digits and
+  `._~@:+,=-`. Percent-encoding, `;`, `.` and `..` never match, because servers
+  decode and normalize them differently. An unsupported pattern refuses startup.
+- With `ALLOWED_BODY_FIELDS` set, a body that is not a JSON object is denied.
+- The path list applies to every allowed host and method.
+- The lists cover names, **not values**: `MCC_EGRESS_MAX_AMOUNT` limits
+  `body.amount` only, and a nested object under a listed field is not inspected.
+  Do not list a parameter or field that the upstream treats as a second amount,
+  a recipient or a command.
 
 -----
 
