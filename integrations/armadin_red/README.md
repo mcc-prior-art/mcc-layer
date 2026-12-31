@@ -59,7 +59,10 @@ async def ingest(export_bytes, mapping_bytes, backend, credential):
                                 backend=backend, credential=credential)
 ```
 
-The backend resolves the tenant. Keep the endpoint under operator control.
+The credential must be a per-agent credential registered for
+`agent/remediation-import` (docs/AGENT_IDENTITY.md). A shared tenant key is
+refused with AGENT_IDENTITY_REQUIRED, another agent's credential with
+AGENT_PRINCIPAL_MISMATCH. The backend resolves the tenant. Keep the endpoint under operator control.
 The tests use the existing HttpProposalBackend against the real MCC proposal
 routes on loopback. Each submission must return an accepted v1 PROPOSED
 receipt and matching operation status. Binding conflicts, unavailable services

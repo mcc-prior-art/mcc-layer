@@ -6,6 +6,8 @@ import re
 
 from mcc_proposal.transport import ProposalBackend, ProposalBackendError
 
+# The principal this importer submits as. Its MCC credential must be registered for it.
+PRINCIPAL = "agent/remediation-import"
 MAX_BYTES = 1_048_576
 MAX_ROWS = 500
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
@@ -82,7 +84,7 @@ def prepare(export: bytes, mapping: bytes) -> list[dict]:
         op = "armadin-review-v1-" + hashlib.sha256(finding.encode("ascii")).hexdigest()
         request = {
             "logical_operation_id": op,
-            "actor": "agent/remediation-import",
+            "actor": PRINCIPAL,
             "action": "review_remediation",
             "resource": asset,
             "payload": {"finding_id": finding, "recommendation": category},
