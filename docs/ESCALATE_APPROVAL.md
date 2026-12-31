@@ -152,6 +152,14 @@ The operator returns that digest when approving:
 |---|---|---|
 | `MCC_APPROVAL_REQUIRE_REVIEW` | on in `MCC_DEPLOYMENT_MODE=enforcement` when no `AuthorityPolicy` is configured; otherwise off | cannot be turned off in that enforcement case: startup is refused |
 | `MCC_APPROVAL_MAX_TTL_SECONDS` | `3600` | ceiling on the agent-requested `ttl_seconds`; larger values are rejected, not clamped; an invalid setting refuses startup |
+| `MCC_APPROVAL_MAX_REQUESTS` / `MCC_APPROVAL_REQUEST_WINDOW_SECONDS` | `30` / `600` | requests one agent may open in any trailing window, then **429** `APPROVAL_LIMIT_EXCEEDED` with `Retry-After` and no request is created; `0` = no limit, refused in enforcement mode |
+
+The request limit counts every request opened, whatever became of it. It
+applies to the gateway and the egress proxy and is counted in the velocity
+registry: with `MCC_VELOCITY_BACKEND=memory` per process, lost on restart. If
+the registry cannot answer, no request is created (**503**). The audit chain
+gets one `approval_requests_limited` record per agent and window. Existing
+requests, approvals and executions are not affected.
 
 Approve, deny, and invalidate are written to the audit chain as
 `kind=approval_decision`. An approval is recorded (`APPROVE_AUTHORIZED`)

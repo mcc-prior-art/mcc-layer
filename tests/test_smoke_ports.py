@@ -49,6 +49,38 @@ def test_free_port_returns_distinct_bindable_ports():
         s.close()
 
 
+def test_free_port_is_outside_the_ephemeral_range():
+    """An ephemeral port can be taken by any outgoing connection before the
+    server binds it: "failed to start" in CI, on code that did not change."""
+    rng = Path("/proc/sys/net/ipv4/ip_local_port_range")
+    low = int(rng.read_text().split()[0]) if rng.exists() else 32768
+    assert all(free_port() < low for _ in range(50))
+
+
+def test_free_port_skips_a_port_that_is_in_use(monkeypatch):
+    from examples import _demo_server
+
+    taken = free_port()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", taken))
+        s.listen()
+        other = free_port()
+        _demo_server._issued_ports.discard(taken)
+        picks = iter([taken, taken, other + 1])
+        monkeypatch.setattr(_demo_server.random, "choice", lambda _r: next(picks))
+        assert free_port() == other + 1
+
+
+def test_no_private_copy_of_the_port_helper():
+    """Bind-to-0-then-close copies kept the race alive outside free_port().
+    Exempt: a port that must stay CLOSED, and tests of the lifecycle itself."""
+    exempt = {"tests/mcc_sdk/conftest.py", "tests/test_demo_server.py", "tests/test_smoke_ports.py"}
+    copy = re.compile(r"\.bind\(\(.*, 0\)\)[\s\S]{0,120}?getsockname[\s\S]{0,60}?close\(\)")
+    found = [str(p.relative_to(ROOT)) for d in ("examples", "tests")
+             for p in (ROOT / d).rglob("*.py") if copy.search(p.read_text(encoding="utf-8"))]
+    assert sorted(set(found) - exempt) == []
+
+
 @pytest.mark.parametrize("demo", SMOKE_DEMOS)
 def test_smoke_demo_uses_ephemeral_ports(demo):
     src = (ROOT / demo).read_text(encoding="utf-8")

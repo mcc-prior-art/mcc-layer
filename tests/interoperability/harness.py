@@ -13,7 +13,6 @@ records.
 from __future__ import annotations
 
 import json
-import socket
 import subprocess
 import sys
 import tempfile
@@ -27,7 +26,7 @@ import httpx
 
 from mcc_core import ProfileRegistry, SigningKey, issue_vote
 
-from examples._demo_server import DemoServer
+from examples._demo_server import DemoServer, free_port as _free_port
 import pilot_notify.service as notify_service
 from pilot_notify import recorded_receipts, reset_receipts
 
@@ -60,14 +59,6 @@ CONTRACT_VERSION = "1.0"
 # Scenario identifiers (the common suite every adapter runs).
 SCENARIOS = ("ALLOW", "DENY", "REPLAY", "MISMATCH", "AUDIT",
              "GATEWAY_UNAVAILABLE", "INVALID_OR_EXPIRED")
-
-
-def _free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = int(s.getsockname()[1])
-    s.close()
-    return port
 
 
 @dataclass

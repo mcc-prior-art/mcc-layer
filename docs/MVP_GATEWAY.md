@@ -119,7 +119,8 @@ agent --> POST /v1/http/execute {actor, method, url, headers, body, ...}
   `actor` must equal that principal (`docs/AGENT_IDENTITY.md`, F1b).
 - An empty host allow-list denies every host.
 - A query parameter whose name is not in `MCC_EGRESS_ALLOWED_QUERY_PARAMS` is
-  denied; by default none is allowed. The list covers names, not values.
+  denied; by default none is allowed. URL paths and JSON body fields have lists
+  too, required in enforcement mode. The lists cover names, not values.
 - The proxy only owns the path if the network leaves the agent no other way
   out. `docs/enforced-http-egress-proxy.md` describes the deployment and its
   limits.

@@ -26,7 +26,9 @@ _EXPORTS: dict[str, str] = {
     # approvals
     "ApprovalConfigError": "approvals", "ApprovalRecord": "approvals",
     "ApprovalReviewError": "approvals", "ApprovalTTLError": "approvals",
+    "ApprovalLimitUnavailable": "approvals", "ApprovalRequestLimitError": "approvals",
     "approval_max_ttl_from_env": "approvals",
+    "approval_request_limit_from_env": "approvals",
     "approval_require_review_from_env": "approvals",
     "ApprovalService": "approvals", "ApprovalState": "approvals",
     "ConsumeResult": "approvals", "InMemoryApprovalRegistry": "approvals",
@@ -138,9 +140,12 @@ def __dir__() -> list[str]:
 
 if TYPE_CHECKING:  # help static type-checkers see the re-exported names
     from .approvals import (  # noqa: F401
+        ApprovalLimitUnavailable,
+        ApprovalRequestLimitError,
         ApprovalReviewError,
         ApprovalTTLError,
         approval_max_ttl_from_env,
+        approval_request_limit_from_env,
         approval_require_review_from_env,
         ApprovalConfigError,
         ApprovalRecord,

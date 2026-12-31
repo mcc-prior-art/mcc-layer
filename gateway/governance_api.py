@@ -404,7 +404,11 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
         if bad_action:
             # R4: a controlled rejection before any record exists.
             raise HTTPException(status_code=422, detail="INVALID_ACTION_NAME: " + bad_action)
-        from mcc_core.approvals import ApprovalTTLError
+        from mcc_core.approvals import (
+            ApprovalLimitUnavailable,
+            ApprovalRequestLimitError,
+            ApprovalTTLError,
+        )
         try:
             out = await service.create_approval(
                 actor=req.actor, action=req.action, resource=req.resource,
@@ -425,6 +429,11 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
             raise HTTPException(status_code=403, detail=str(exc))
         except ApprovalTTLError as exc:
             raise HTTPException(status_code=422, detail=f"INVALID_TTL: {exc}")
+        except ApprovalRequestLimitError as exc:
+            raise HTTPException(status_code=429, detail=str(exc),
+                                headers={"Retry-After": str(exc.retry_after)})
+        except ApprovalLimitUnavailable:
+            raise HTTPException(status_code=503, detail="APPROVAL_LIMIT_UNAVAILABLE")
         return ApprovalCreateResponse(**out)
 
     @app.get("/approvals/{request_id}", response_model=ApprovalStatusResponse)
@@ -583,6 +592,7 @@ def build_governance_service(
         SigningKey,
         VelocityLimit,
         approval_max_ttl_from_env,
+        approval_request_limit_from_env,
         approval_registry_from_env,
         approval_require_review_from_env,
         challenge_registry_from_env,
@@ -644,12 +654,15 @@ def build_governance_service(
     from mcc_core import authority_policy_from_env
 
     authority_policy = authority_policy_from_env(env)
+    velocity_registry = velocity_registry_from_env(env)
     approvals = ApprovalService(approval_registry_from_env(env), approver_key,
                                 authority_policy=authority_policy, time_source=time_source,
                                 max_ttl_seconds=approval_max_ttl_from_env(env),
                                 require_review=approval_require_review_from_env(
                                     env, has_authority_policy=authority_policy is not None),
-                                audit=audit)
+                                audit=audit,
+                                request_limit=approval_request_limit_from_env(env),
+                                request_limit_registry=velocity_registry)
 
     limits = {pat: [VelocityLimit.from_config(i) for i in items]
               for pat, items in PILOT_VELOCITY.items()}
@@ -701,7 +714,7 @@ def build_governance_service(
     # mandatory fail-closed enforcement. The ENTIRE subsystem -- building
     # the monitor, running the startup verification pass, and wiring it
     # into the coordinator/service -- is skipped unless
-    # MCC_REQUIRE_AUDIT_INTEGRITY is explicitly set, so every existing
+    # MCC_REQUIRE_AUDIT_INTEGRITY is set, so every existing
     # deployment/test that does not opt in gets integrity_monitor=None on
     # both the coordinator and the service -> byte-for-byte unchanged
     # pre-P2-A3 behavior (in particular: a freshly started, empty audit
@@ -718,7 +731,9 @@ def build_governance_service(
     # (this function itself runs before one does; see gateway/app.py's
     # startup hook, which calls
     # ``integrity_monitor.start_periodic_verification()``).
-    require_audit_integrity = _env_flag(env, "MCC_REQUIRE_AUDIT_INTEGRITY")
+    #
+    # In enforcement mode it is always on (audit_integrity_required).
+    require_audit_integrity = audit_integrity_required(env)
     integrity_monitor = None
     if require_audit_integrity:
         integrity_monitor = _build_audit_integrity_monitor(env, audit, time_source)
@@ -756,14 +771,16 @@ def build_governance_service(
         startup_state = asyncio.run(_run_startup_check_and_release_connections())
         if str(getattr(startup_state, "value", startup_state)) != "HEALTHY":
             raise RuntimeError(
-                "MCC_REQUIRE_AUDIT_INTEGRITY is set but the startup audit-chain "
+                "audit integrity is required (MCC_REQUIRE_AUDIT_INTEGRITY, or "
+                "MCC_DEPLOYMENT_MODE=enforcement) but the startup audit-chain "
                 f"integrity verification did not report HEALTHY (got {startup_state!s}); "
-                "refusing fail-open startup"
+                "refusing fail-open startup. For the FIRST start with a new, empty audit "
+                "log set MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=1 once and then remove it"
             )
 
     coordinator = EnforcementCoordinator(
         gate=gate, idempotency=idempotency_registry_from_env(env),
-        velocity=velocity_registry_from_env(env), audit=audit,
+        velocity=velocity_registry, audit=audit,
         profiles=ProfileRegistry.default_pilot(), velocity_limits_for=limits_for,
         revocation_registry=revocation, approvals=approvals,
         consensus_verifier=consensus_verifier, require_consensus=require_consensus,
@@ -834,6 +851,20 @@ def _mandate_tenant_mode_from_env(env) -> str:
     if mode == MANDATE_TENANT_LEGACY:
         refuse_legacy_isolation("MCC_MANDATE_TENANT_MODE", mode, env)
     return mode
+
+
+def audit_integrity_required(env) -> bool:
+    """Whether the audit-integrity control is mandatory: when asked for, and
+    always in an enforcement deployment, where switching it off is refused."""
+    from mcc_core.deployment_mode import is_enforcement_mode, refuse_development_settings
+
+    if not is_enforcement_mode(env):
+        return _env_flag(env, "MCC_REQUIRE_AUDIT_INTEGRITY")
+    if env.get("MCC_REQUIRE_AUDIT_INTEGRITY", "").strip() and not _env_flag(
+            env, "MCC_REQUIRE_AUDIT_INTEGRITY"):
+        refuse_development_settings(
+            ["MCC_REQUIRE_AUDIT_INTEGRITY is off (the audit chain would not be verified)"])
+    return True
 
 
 def _env_flag(env, name: str) -> bool:

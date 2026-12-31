@@ -73,6 +73,10 @@ traces ever leave the process** (`safe_message(code)`).
 | `INVALID_CORRELATION_ID` | Malformed external correlation id | INVALID_REQUEST |
 | `GOVERNANCE_DENY` | Authority denied the action | DENY |
 | `QUERY_NOT_ALLOWED` | Query parameter not listed in `MCC_EGRESS_ALLOWED_QUERY_PARAMS` | DENY |
+| `PATH_NOT_ALLOWED` | URL path not listed in `MCC_EGRESS_ALLOWED_PATHS` | DENY |
+| `BODY_NOT_ALLOWED` | JSON field not listed in `MCC_EGRESS_ALLOWED_BODY_FIELDS`, or not a JSON object | DENY |
+| `REFUSAL_LIMIT_EXCEEDED` | The principal collected `MCC_EGRESS_MAX_REFUSALS` refusals in the window; not evaluated (HTTP 429) | DENY |
+| `APPROVAL_LIMIT_EXCEEDED` | The principal opened `MCC_APPROVAL_MAX_REQUESTS` approval requests in the window (HTTP 429) | DENY |
 | `ESCALATION_REQUIRED` | Human approval required first | ESCALATE |
 | `CONSENSUS_REQUIRED` | N-of-M votes must be supplied | CONSENSUS_REQUIRED |
 | `CONSENSUS_FAILED` | Consensus verification failed (threshold/veto/invalid) | DENY |
@@ -123,6 +127,8 @@ its own isolated `CollectorRegistry`.
 | `mcc_nonce_replay_denials_total` | counter | — |
 | `mcc_idempotency_conflicts_total` | counter | — |
 | `mcc_velocity_violations_total` | counter | — |
+| `mcc_refusal_limited_total` | counter | — |
+| `mcc_approval_limited_total` | counter | — |
 | `mcc_redis_failures_total` | counter | — |
 | `mcc_redis_up` | gauge | — |
 | `mcc_credential_resolution_total` | counter | `result` ∈ {success,failure} |

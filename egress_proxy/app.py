@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 
-from mcc_core import RUNTIME_VERSION
+from mcc_core import RUNTIME_VERSION, ApprovalRequestLimitError
 from mcc_core.deployment_mode import is_enforcement_mode
 
 from examples.governed_agent.agent import Agent, ProposedAction
@@ -41,6 +41,7 @@ from .observability import (
     safe_message,
     span,
 )
+from .refusal_limit import RefusalLimited, RefusalLimiterUnavailable
 from .runtime import EgressRuntime
 from .ssrf import SSRFError, validate_destination
 
@@ -73,6 +74,8 @@ _CODE_OUTCOME = {
     ErrorCode.MANDATE_INVALID: (Outcome.DENY, 403),
     ErrorCode.GOVERNANCE_DENY: (Outcome.DENY, 403),
     ErrorCode.QUERY_NOT_ALLOWED: (Outcome.DENY, 403),
+    ErrorCode.PATH_NOT_ALLOWED: (Outcome.DENY, 403),
+    ErrorCode.BODY_NOT_ALLOWED: (Outcome.DENY, 403),
     ErrorCode.INTERNAL_ERROR: (Outcome.GOVERNANCE_UNAVAILABLE, 503),
 }
 
@@ -131,7 +134,7 @@ class EgressService:
 
         with span("egress.request", {"mcc.correlation_id": correlation_id,
                                      "http.method": req.method}, metrics=self.metrics):
-            resp, status = await self._dispatch(req, correlation_id)
+            resp, status = await self._limited_dispatch(req, correlation_id)
 
         latency = time.monotonic() - started
         code = self._error_code_for(resp)
@@ -159,12 +162,45 @@ class EgressService:
                 return ErrorCode.INTERNAL_ERROR
         return ErrorCode.OK if resp.executed else ErrorCode.GOVERNANCE_DENY
 
+    async def _limited_dispatch(self, req: HTTPExecuteRequest,
+                                correlation_id: str) -> Tuple[HTTPExecuteResponse, int]:
+        """``_dispatch`` under the per-principal refusal limit. ``req.actor`` is
+        the authenticated principal (``principal_binding_error``)."""
+        limiter = self.rt.refusal_limiter
+        if limiter is None:
+            return await self._dispatch(req, correlation_id)
+        try:
+            slot = await limiter.acquire(req.actor)
+        except RefusalLimited as exc:
+            code = ErrorCode.REFUSAL_LIMIT_EXCEEDED
+            if exc.first:
+                self.rt.record_refused_request(
+                    actor=req.actor, resource=req.resource, method=req.method,
+                    host=_host_of(req.url), transaction_id=req.transaction_id,
+                    correlation_id=correlation_id, error_code=code.value)
+            return self._resp(Outcome.DENY, reason=safe_message(code), error_code=code,
+                              correlation_id=correlation_id), 429
+        except RefusalLimiterUnavailable:
+            code = ErrorCode.DEPENDENCY_UNAVAILABLE
+            return self._resp(Outcome.DEPENDENCY_UNAVAILABLE, reason=safe_message(code),
+                              error_code=code, correlation_id=correlation_id), 503
+        resp, status = await self._dispatch(req, correlation_id)
+        # Only answers that reveal policy use up a slot: not an upstream or
+        # dependency failure, and not an ESCALATE or a consensus round.
+        if resp.outcome not in (Outcome.DENY, Outcome.INVALID_REQUEST):
+            await limiter.release(slot)
+        return resp, status
+
     async def _dispatch(self, req: HTTPExecuteRequest,
                         correlation_id: str) -> Tuple[HTTPExecuteResponse, int]:
         try:
             action = self._canonical(req)
         except (CanonicalActionError, SSRFError) as exc:
             code = ErrorCode.SSRF_DENIED if isinstance(exc, SSRFError) else ErrorCode.INVALID_REQUEST
+            self.rt.record_refused_request(
+                actor=req.actor, resource=req.resource, method=req.method, host=_host_of(req.url),
+                transaction_id=req.transaction_id, correlation_id=correlation_id,
+                error_code=code.value)
             return self._resp(Outcome.INVALID_REQUEST, reason=safe_message(code),
                               error_code=code, correlation_id=correlation_id), 400
 
@@ -231,7 +267,14 @@ class EgressService:
             # Open an approval bound to this exact operation; the caller has the
             # operator approve it and resubmits with approval_id (+ votes in
             # consensus mode). Approval state lives in the runtime, not the proxy.
-            rid = await self.rt.client.request_approval(p)
+            try:
+                rid = await self.rt.client.request_approval(p)
+            except ApprovalRequestLimitError:
+                # DENY, so it also counts towards the refusal limit.
+                code = ErrorCode.APPROVAL_LIMIT_EXCEEDED
+                return self._resp(Outcome.DENY, reason=safe_message(code), error_code=code,
+                                  action_hash=ah, audit_ref=r.audit_ref,
+                                  correlation_id=correlation_id), 429
             return self._resp(
                 Outcome.ESCALATE, reason=safe_message(ErrorCode.ESCALATION_REQUIRED),
                 error_code=ErrorCode.ESCALATION_REQUIRED,
@@ -424,6 +467,13 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
                                        reason=safe_message(ErrorCode.DEPENDENCY_UNAVAILABLE))
         body, status = await service.handle(req)
         response.status_code = status
+        if status == 429:
+            # Upper bound: by then everything counted has left the window.
+            limit = service.rt.client.approvals.request_limit
+            response.headers["Retry-After"] = str(
+                limit.window_seconds
+                if body.error_code == ErrorCode.APPROVAL_LIMIT_EXCEEDED.value
+                else cfg.refusal_window_seconds)
         if body.correlation_id:
             response.headers["X-MCC-Correlation-Id"] = body.correlation_id
         return body

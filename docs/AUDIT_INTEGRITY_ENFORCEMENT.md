@@ -212,7 +212,7 @@ other's registry writes.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MCC_REQUIRE_AUDIT_INTEGRITY` | off | Mandatory enforcement at both boundaries. Refuses fail-open startup if the monitor cannot be built, **and** if the startup verification pass itself does not report `HEALTHY`. |
+| `MCC_REQUIRE_AUDIT_INTEGRITY` | off; always on with `MCC_DEPLOYMENT_MODE=enforcement` | Mandatory enforcement at both boundaries. Refuses fail-open startup if the monitor cannot be built, **and** if the startup verification pass itself does not report `HEALTHY`. |
 | `MCC_AUDIT_INTEGRITY_BACKEND` | `memory` | `memory` or `redis` (shared, multi-worker). |
 | `MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP` | off | Explicit trusted-bootstrap opt-in. |
 | `MCC_AUDIT_INTEGRITY_FRESHNESS_GRACE_SECONDS` | 180 | Staleness bound before a stored `HEALTHY` is reported `UNHEALTHY`. |

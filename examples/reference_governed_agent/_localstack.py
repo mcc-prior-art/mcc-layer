@@ -15,7 +15,6 @@ harness (standing up a governed gateway is not the agent executing).
 from __future__ import annotations
 
 import json
-import socket
 import tempfile
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -35,7 +34,7 @@ from gateway.governance_api import (
 import pilot_notify.service as notify_service
 from pilot_notify import receipt_verifying_upstream, reset_receipts
 
-from examples._demo_server import DemoServer
+from examples._demo_server import DemoServer, free_port as _free_port
 
 from .authorizers import ConsensusAuthorizer
 
@@ -64,14 +63,6 @@ def _agent_registry():
         {"credential_id": f"cred-{p}", "tenant_id": TENANT_ID, "principal_id": p,
          "key_sha256": hash_agent_key(agent_key(p)), "status": "active"}
         for p in AGENT_PRINCIPALS]})
-
-
-def _free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = int(s.getsockname()[1])
-    s.close()
-    return port
 
 
 class LocalGovernedStack:

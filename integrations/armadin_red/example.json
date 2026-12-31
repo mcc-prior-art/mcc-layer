@@ -1,0 +1,4 @@
+[
+  {"ticket": {"reference": "demo-01", "asset": "demo-server", "category": "audit_disabled"}},
+  {"ticket": {"reference": "demo-01", "asset": "demo-server", "category": "audit_disabled"}}
+]

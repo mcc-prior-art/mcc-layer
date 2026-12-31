@@ -128,6 +128,8 @@ or private key material. The chain remains verifiable (`AuditLog.verify_chain`).
 | `MAX_REDIRECTS` | `0` | redirects disabled; >0 follows with per-hop validation |
 | `ALLOWED_HOSTS` | *(empty = deny all)* | destination allow-list |
 | `ALLOWED_QUERY_PARAMS` | *(empty = none allowed)* | query parameter names a request may carry; exact and case-sensitive |
+| `ALLOWED_PATHS` / `ALLOWED_BODY_FIELDS` | *(not set = any; required in enforcement mode)* | URL paths and top-level JSON fields a request may carry; set but empty = none (`docs/enforced-http-egress-proxy.md`) |
+| `MAX_REFUSALS` / `REFUSAL_WINDOW_SECONDS` | `30` / `60` | refused requests per principal in the window, then HTTP 429; `0` = no limit, refused in enforcement mode |
 | `ALLOW_LOOPBACK` / `ALLOW_PRIVATE` / `ALLOW_LINK_LOCAL` | `false` | re-admit non-public classes (dev/containers) |
 
 ## Known limitations

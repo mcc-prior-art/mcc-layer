@@ -157,7 +157,8 @@ Operator workflow:
    is rejected with **HTTP 422** `INVALID_ACTION_NAME`, again with no request
    created (R4). A `ttl_seconds` above the server's ceiling
    (`MCC_APPROVAL_MAX_TTL_SECONDS`, default 3600) is rejected with **HTTP 422**
-   `INVALID_TTL`. An omitted `policy_hash` is bound to the gateway's current one.
+   `INVALID_TTL`. An agent that opened too many requests gets **HTTP 429**
+   `APPROVAL_LIMIT_EXCEEDED` (`docs/ESCALATE_APPROVAL.md`). An omitted `policy_hash` is bound to the gateway's current one.
 2. An operator reads `GET /approvals/{id}/review` and `approve`s with its
    `review_digest` (returns a scoped, signed, single-use
    approval mandate) or `deny`s (terminal). **Approval does not execute.**
@@ -224,6 +225,25 @@ Backends are env-selected and fail-closed with no silent fallback:
 `MCC_NONCE_BACKEND`, `MCC_IDEMPOTENCY_BACKEND`, `MCC_VELOCITY_BACKEND`,
 `MCC_REVOCATION_BACKEND`, `MCC_APPROVAL_BACKEND` (`memory` | `redis`, each needs
 `MCC_REDIS_URL` for `redis`). See `RUNTIME_DEPLOYMENT.md`.
+
+## Audit records of refused executions
+
+A refusal on `/mandates/execute`, `/approvals/{id}/execute` or
+`/consensus/execute` made before the EnforcementCoordinator (scope, expiry,
+tenant, constraint, payload profile, missing votes, attestation, audit
+integrity) is appended to the audit chain as `execution_refused`. The record
+holds the actor, resource and operation ids, the mandate id, a reason **code**,
+a hash of the submitted `context` and the policy hash. The full reason is only
+in the response: it can quote request values, and the chain cannot be erased.
+The response's `audit_ref` is the hash of the record. Refusals by the
+coordinator have their own records.
+
+A copied mandate presented by another agent under its own name is recorded, so
+an auditor can see who tried to use it.
+
+Not recorded: a wrong or missing credential, and a caller that is not the agent
+it names. If the record cannot be written, the request stays refused and
+`audit_ref` is empty.
 
 ## Threat model additions
 

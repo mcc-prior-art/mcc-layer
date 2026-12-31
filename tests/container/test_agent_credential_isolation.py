@@ -17,7 +17,8 @@ controlled container B obtains nothing that lets it act as A:
   /approvals/{id}/execute and /mandates/execute (actor=A and actor=B), cannot
   create an approval in A's name, and gains nothing from spoofed
   actor/tenant/identity headers or body fields; every rejection issues no
-  decision token (no audit record), consumes no approval, reserves no
+  decision token (the audit chain gains only refusals, in the attacker's own
+  name), consumes no approval, reserves no
   idempotency key and causes no actuation (external receipts unchanged);
 * positive controls: B's key authenticates (read-only routes), the leaked
   shared tenant key is refused as an agent identity, A then executes its own
@@ -27,7 +28,7 @@ controlled container B obtains nothing that lets it act as A:
   is refused when it evaluates as B, asks the real evaluator quorum for votes
   as B, or requests/verifies a consensus challenge as B, and cannot execute
   B's copied challenge + quorum votes (as B, as itself, or with spoofed
-  headers): zero receipts, no audit record. B then executes the same material
+  headers): zero receipts, only a refusal in the audit chain. B then executes the same material
   with the same idempotency key exactly once (replay refused).
 
 Docker is required. Locally without Docker the module is SKIPPED (stated in
@@ -504,10 +505,18 @@ def test_missing_or_shared_credentials_are_refused(stack):
     assert shared["http"] == 403 and "AGENT_IDENTITY_REQUIRED" in (shared["reason"] or ""), shared
 
 
+def _refusals(records):
+    """(actor, reason code) of each record; every record must be a refusal."""
+    assert all(r["kind"] == "execution_refused" for r in records), records
+    return [(r["actor_id"], r["reason_code"]) for r in records]
+
+
 def test_rejected_attempts_left_no_trace_in_execution_state(stack):
     assert stack["receipts_after_attack_delta"] == 0
-    # No decision token reached the coordinator: not a single audit record.
-    assert stack["audit_after_attack_new"] == [], stack["audit_after_attack_new"]
+    # No decision token reached the coordinator. B's attempts under its OWN name
+    # (one per execute route) are visible to an auditor as refusals; attempts in
+    # A's name are refused before any governance state and are not recorded.
+    assert _refusals(stack["audit_after_attack_new"]) == [(B, "SUBJECT_MISMATCH")] * 2
     assert stack["attack"]["approval_state_after"] == "APPROVED"          # not consumed
 
 
@@ -566,7 +575,7 @@ def test_f1_a_cannot_execute_bs_copied_consensus_material(stack):
     a = _f1(stack, "execute_copied_as_self")
     assert a["status"] == "BLOCKED" and "CHALLENGE_PRINCIPAL_MISMATCH" in (a["reason"] or ""), a
     assert stack["f1_receipts_after_attack_delta"] == 0
-    assert stack["f1_audit_after_attack_new"] == [], stack["f1_audit_after_attack_new"]
+    assert _refusals(stack["f1_audit_after_attack_new"]) == [(A, "CHALLENGE_PRINCIPAL_MISMATCH")]
 
 
 def test_f1_b_executes_its_own_material_once_after_a_was_refused(stack):
