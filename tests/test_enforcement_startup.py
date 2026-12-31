@@ -104,7 +104,9 @@ def _start(module, tmp_path, **env):
 def _gateway_env(pem, **over):
     return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_GATEWAY_API_KEY": AGENT_KEY,
             "MCC_GATEWAY_OPERATOR_API_KEY": OPERATOR_KEY, "MCC_GATEWAY_MODE": "inline",
-            "MCC_GATEWAY_SIGNING_KEY_PATH": pem, "MCC_APPROVER_SIGNING_KEY_PATH": pem, **over}
+            "MCC_GATEWAY_SIGNING_KEY_PATH": pem, "MCC_APPROVER_SIGNING_KEY_PATH": pem,
+            # First start of a new deployment: its audit log is still empty.
+            "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP": "1", **over}
 
 
 def _main_env(pem, **over):
@@ -172,6 +174,8 @@ def test_unknown_deployment_mode_refuses_startup(module, tmp_path):
      "MCC_GATEWAY_SIGNING_KEY_PATH"),
     ("gateway.app", _gateway_env, {"MCC_APPROVER_SIGNING_KEY_PATH": ""},
      "MCC_APPROVER_SIGNING_KEY_PATH"),
+    ("gateway.app", _gateway_env, {"MCC_REQUIRE_AUDIT_INTEGRITY": "0"},
+     "MCC_REQUIRE_AUDIT_INTEGRITY"),
     ("main", _main_env, {"MCC_API_KEY": "demo-key"}, "MCC_API_KEY"),
     ("main", _main_env, {"MCC_SIGNING_KEY_PATH": ""}, "MCC_SIGNING_KEY_PATH"),
     ("main", _main_env, {"MCC_USE_OPA": "false"}, "MCC_USE_OPA"),
@@ -191,6 +195,48 @@ def test_each_development_setting_alone_refuses_startup(module, env, override, n
     assert "EnforcementConfigError" in r.stderr and named in r.stderr
     # The refusal names settings, never a configured key.
     assert AGENT_KEY not in r.stderr and OPERATOR_KEY not in r.stderr
+
+
+# ---- audit integrity is mandatory for the enforcement gateway ----
+
+def _gateway_log(tmp_path, entries=3):
+    log = AuditLog(str(tmp_path / "gateway.jsonl"))
+    for i in range(entries):
+        log.append({"i": i})
+    return Path(log.path)
+
+
+def test_enforcement_starts_on_an_intact_audit_log_without_the_bootstrap_flag(pem, tmp_path):
+    _gateway_log(tmp_path)
+    r = _start("gateway.app", tmp_path,
+               **_gateway_env(pem, MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=""))
+    assert "STARTED" in r.stdout, r.stderr[-2000:]
+
+
+def test_enforcement_refuses_a_tampered_audit_log(pem, tmp_path):
+    """Before: started, and issued authority on top of a broken chain."""
+    path = _gateway_log(tmp_path)
+    lines = path.read_text().splitlines(keepends=True)
+    path.write_text(lines[0].replace('"i": 0', '"i": 7') + "".join(lines[1:]))
+    for bootstrap in ("", "1"):
+        r = _start("gateway.app", tmp_path,
+                   **_gateway_env(pem, MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=bootstrap))
+        assert r.returncode != 0 and "STARTED" not in r.stdout
+        assert "did not report HEALTHY" in r.stderr
+
+
+def test_enforcement_refuses_a_missing_audit_log_unless_bootstrap_is_explicit(pem, tmp_path):
+    r = _start("gateway.app", tmp_path,
+               **_gateway_env(pem, MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=""))
+    assert r.returncode != 0 and "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP" in r.stderr
+
+
+def test_reference_mode_keeps_audit_integrity_optional(tmp_path):
+    path = _gateway_log(tmp_path)
+    path.write_text(path.read_text().replace('"i": 0', '"i": 7'))
+    assert "STARTED" in _start("gateway.app", tmp_path).stdout
+    r = _start("gateway.app", tmp_path, MCC_REQUIRE_AUDIT_INTEGRITY="1")
+    assert r.returncode != 0 and "did not report HEALTHY" in r.stderr
 
 
 # ---- legacy isolation modes ----
