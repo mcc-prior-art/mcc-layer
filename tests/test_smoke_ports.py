@@ -65,10 +65,12 @@ def test_free_port_skips_a_port_that_is_in_use(monkeypatch):
         s.bind(("127.0.0.1", taken))
         s.listen()
         other = free_port()
-        _demo_server._issued_ports.discard(taken)
-        picks = iter([taken, taken, other + 1])
+        # Both are offered again; only the listening one may be refused. A port
+        # nobody checked, such as other + 1, could be in use or already issued.
+        _demo_server._issued_ports.difference_update({taken, other})
+        picks = iter([taken, taken, other])
         monkeypatch.setattr(_demo_server.random, "choice", lambda _r: next(picks))
-        assert free_port() == other + 1
+        assert free_port() == other
 
 
 def test_no_private_copy_of_the_port_helper():

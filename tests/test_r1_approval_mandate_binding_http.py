@@ -390,8 +390,9 @@ def test_mandate_verify_reports_malformed_approval_binding():
 @pytest.mark.parametrize("route", ROUTES)
 def test_expired_approval_blocked(route):
     gw = Gateway()
-    rid, mandate = gw.approved(ttl_seconds=1)
-    time.sleep(1.3)
+    # Whole seconds: with 1, a request just before a tick expires before approval.
+    rid, mandate = gw.approved(ttl_seconds=3)
+    time.sleep(3.3)
     out = run_route(gw, route, rid, mandate)
     assert out["status"] == "BLOCKED" and "EXPIRED" in out["reason"], out
     assert gw.calls == []
