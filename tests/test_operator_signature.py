@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import runpy
 import sys
 
@@ -269,6 +270,8 @@ def _operator_request(g, method, path, body=None, *, by=None, extra=None):
 
 
 def _records(g, kind):
+    if not os.path.exists(g.audit_path):
+        return []
     with open(g.audit_path) as f:
         return [r for r in map(json.loads, f) if r.get("kind") == kind]
 

@@ -139,12 +139,19 @@ def main() -> int:
 def _trusted_phases(planner) -> list:
     failures = []
     with httpx.Client() as client:
-        # ALLOW — trusted agent creates a CRM lead.
-        p = planner.plan("Create a CRM lead for Alice with a campaign budget of 500 EUR")
+        # ALLOW — a campaign budget within the mandate cap.
+        p = planner.plan("Set campaign budget to 4000 EUR")
         out = _execute(method="POST", url=p.url, body=p.body, actor=TRUSTED,
                        resource=p.resource, idem="allow-1")
         print(f"[ALLOW    ] outcome={out['outcome']} executed={out.get('executed')}")
         failures += [] if out.get("executed") else ["ALLOW did not execute"]
+
+        # DENY — the mandate caps ``amount``; a lead has none to check it against.
+        p = planner.plan("Create a CRM lead for Alice with a campaign budget of 500 EUR")
+        out = _execute(method="POST", url=p.url, body=p.body, actor=TRUSTED,
+                       resource=p.resource, idem="deny-lead")
+        print(f"[DENY LEAD] outcome={out['outcome']} executed={out.get('executed')}")
+        failures += [] if out["outcome"] == "DENY" and not out.get("executed") else ["uncapped lead executed"]
 
         # DENY — a method the mandate does not permit (not clampable -> DENY).
         out = _execute(method="DELETE", url=f"{PILOT_API}/leads", body=None,
@@ -156,7 +163,8 @@ def _trusted_phases(planner) -> list:
         p = planner.plan("Set campaign budget to 10000 EUR")
         out = _execute(method="POST", url=p.url, body=p.body, actor=TRUSTED,
                        resource=p.resource, idem="constrain-1")
-        sent = (out.get("upstream_body") or {}).get("budget", {}).get("amount")
+        received = json.loads(out.get("upstream_body") or "{}")      # the API's answer, as sent
+        sent = received.get("budget", {}).get("amount")
         print(f"[CONSTRAIN] outcome={out['outcome']} executed={out.get('executed')} sent_amount={sent}")
         failures += [] if (out.get("executed") and sent == 5000) else ["CONSTRAIN not clamped"]
         failures += _bypass_checks(client)
