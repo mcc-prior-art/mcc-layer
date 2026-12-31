@@ -59,8 +59,9 @@ def issue_mandate(
     tenant_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Issue a signed mandate. The issuer's ``signing_key`` carries the kid that
-    a verifier must trust. ``policy_hash`` optionally binds the mandate to a
-    trust-set / policy version. ``extra`` adds further signature-covered claims
+    a verifier must trust. ``policy_hash`` binds the mandate to a policy version;
+    a gateway refuses one without it. An empty ``resource_scope`` grants no
+    resource (``["*"]`` grants all). ``extra`` adds further signature-covered claims
     (e.g. an approval's action_hash / transaction_id) without changing the
     universal verification path, which ignores unknown fields."""
     # R3 note: this low-level signing primitive deliberately does NOT refuse
@@ -214,6 +215,28 @@ class MandateAuthority:
             forward_context=final, applied_changes=changes, mandate_exp=res.exp,
             approval_binding=res.approval_binding,
         )
+
+
+def mandate_budget(mandate: Mapping[str, Any], payload: Mapping[str, Any]):
+    """(limit, descriptor) for the total one mandate may spend, or None when it
+    does not bound an amount.
+
+    ``max_amount`` bounds one operation. Unless the server configures its own
+    cumulative limit for the action, it also bounds the sum over the mandate's
+    lifetime: otherwise a 5000 mandate pays 18000 in four parts."""
+    from .profiles import VelocityDescriptor
+    from .velocity import VelocityLimit
+
+    bound = (mandate.get("constraints") or {}).get("max_amount")
+    amount = payload.get("amount")
+    if bound is None or isinstance(amount, bool) or not isinstance(amount, (int, float)):
+        return None
+    mandate_id = mandate["mandate_id"]
+    limit = VelocityLimit(
+        name=f"mandate-budget:{mandate_id}",
+        window_seconds=max(1, int(mandate["exp"]) - int(mandate["nbf"])),
+        max_amount=float(bound), aggregate_by=("mandate",))
+    return limit, VelocityDescriptor(dimensions={"mandate": mandate_id}, amount=float(amount))
 
 
 class RevocationStatus(str, Enum):
@@ -411,13 +434,20 @@ class MandateVerifier:
         if not _scope_match(action, mandate.get("action_scope", [])):
             return MandateResult(False, "ACTION_SCOPE_MISMATCH: action outside mandate scope")
 
-        # Resource scope is enforced whenever the mandate constrains resources.
+        # An empty scope grants no resource; "every resource" has to be written
+        # as "*". Only an operation that names no resource needs no scope.
         resource_scope = mandate.get("resource_scope", [])
+        if not resource_scope and resource is not None:
+            return MandateResult(
+                False, "RESOURCE_SCOPE_EMPTY: mandate names no resource; use \"*\" to grant all")
         if resource_scope and not _scope_match(resource, resource_scope):
             return MandateResult(False, "RESOURCE_SCOPE_MISMATCH: resource outside mandate scope")
 
         bound_policy = mandate.get("policy_hash")
-        if bound_policy is not None and policy_hash is not None and bound_policy != policy_hash:
+        if policy_hash is not None and bound_policy is None:
+            return MandateResult(
+                False, "POLICY_BINDING_MISSING: mandate is not bound to a policy version")
+        if policy_hash is not None and bound_policy != policy_hash:
             return MandateResult(False, "POLICY_BINDING_MISMATCH: mandate bound to another policy")
 
         if mandate.get("revocation_required"):

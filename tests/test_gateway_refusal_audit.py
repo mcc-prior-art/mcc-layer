@@ -70,7 +70,7 @@ class Stack:
     def mandate(self, **over):
         return issue_mandate(self.issuer, **{**dict(
             issuer="issuer-1", subject=BOT, action_scope=["send_payment"],
-            resource_scope=["vendor-1"], constraints={}, not_before=1, not_after=4_000_000_000,
+            policy_hash=POLICY_HASH, resource_scope=["vendor-1"], constraints={}, not_before=1, not_after=4_000_000_000,
             tenant_id=TENANT), **over})
 
     def execute(self, mandate=None, **over):

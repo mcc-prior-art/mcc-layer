@@ -85,6 +85,12 @@ class PaymentProfile(ActionProfile):
             raise ProfileError(
                 f"payment profile requires fields {self.required_fields}; missing {missing}"
             )
+        # str(None) is "None": a null currency used to be executed as "NONE".
+        if not isinstance(payload["currency"], str) or not payload["currency"].strip():
+            raise ProfileError("payment currency must be a non-empty string")
+        for name in ("source", "beneficiary_id"):
+            if payload[name] is None or not str(payload[name]).strip():
+                raise ProfileError(f"payment {name} must not be empty")
         # Normalise amount so the canonical hash is stable across int/float input.
         raw_amount = payload["amount"]
         # R2: a bool is not an amount (float(True) == 1.0 would silently turn
@@ -112,7 +118,7 @@ class PaymentProfile(ActionProfile):
             raise ProfileError(
                 f"payment amount must be a finite, non-negative number; got {context['amount']!r}"
             )
-        payload["currency"] = str(payload["currency"]).upper()
+        payload["currency"] = payload["currency"].upper()
         return payload
 
     def auth_claims(self, context: Dict[str, Any]) -> Dict[str, Any]:

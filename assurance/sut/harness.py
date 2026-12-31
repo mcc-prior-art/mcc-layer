@@ -198,6 +198,11 @@ class SystemUnderTest:
         tampered["sig"] = sig[:-4] + ("AAAA" if not sig.endswith("AAAA") else "BBBB")
         return tampered
 
+    def _policy_in_force(self) -> str:
+        """The policy version a mandate must name, as any external issuer
+        learns it: from the Gateway's public ``/health``."""
+        return httpx.get(f"{self.gateway_url}/health", timeout=10.0).json()["policy_hash"]
+
     def issue_mandate(self, *, subject: str, action_scope: List[str], resource_scope: List[str],
                        constraints: Optional[Dict[str, Any]] = None, not_before: int = 0,
                        not_after: int = FAR_FUTURE, revocation_required: bool = False,
@@ -216,7 +221,7 @@ class SystemUnderTest:
             action_scope=action_scope, resource_scope=resource_scope,
             constraints=constraints, not_before=not_before, not_after=not_after,
             revocation_required=revocation_required, mandate_id=mandate_id,
-            tenant_id=SUT_TENANT_ID,
+            tenant_id=SUT_TENANT_ID, policy_hash=self._policy_in_force(),
         )
 
     def forge_mandate(self, *, subject: str, action_scope: List[str], resource_scope: List[str],
@@ -237,7 +242,7 @@ class SystemUnderTest:
             resource_scope=resource_scope, constraints=constraints,
             not_before=not_before, not_after=not_after,
             # Correct tenant, so the ONLY defect is the untrusted signer.
-            tenant_id=SUT_TENANT_ID,
+            tenant_id=SUT_TENANT_ID, policy_hash=self._policy_in_force(),
         )
 
     @staticmethod

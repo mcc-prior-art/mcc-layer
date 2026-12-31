@@ -51,6 +51,7 @@ from mcc_core.mandate import (
     MANDATE_TENANT_LEGACY,
     MANDATE_TENANT_MODES,
     MANDATE_TENANT_STRICT,
+    mandate_budget,
     mandate_tenant_error,
 )
 from mcc_core.trusted_time import LocalTimeSource, TimeTrustError, TrustedTimeSource
@@ -577,6 +578,18 @@ class GovernanceService:
                     decision="DENY",
                 )
 
+        # Total spend under this mandate, unless the server has its own
+        # cumulative limit for the action. An approval is single-use anyway.
+        budget = None
+        limits = self.coordinator.velocity_limits_for(action)
+        if binding is None and not any(limit.max_amount is not None for limit in limits):
+            budget = mandate_budget(mandate, forward_context)
+        if budget is not None:
+            spent = await self.coordinator.velocity.reserve(*budget)
+            if not spent.ok:
+                return ExecOutcome("BLOCKED", f"MANDATE_BUDGET_EXCEEDED: {spent.reason}",
+                                   decision="DENY")
+
         auth_claims = dict(profile.auth_claims(forward_context))
         if extra_auth_claims:
             auth_claims.update(extra_auth_claims)
@@ -602,8 +615,12 @@ class GovernanceService:
         # evidence-bound) follows the token down the SAME governed execution
         # path, to be checked by ExecutionGate against evidence_digest --
         # never a second, separate execution route.
-        return await self._run(token, action, forward_context, actor, resource,
-                               transaction_id, headers, tenant_id=tenant_id, evidence=attestation)
+        result = await self._run(token, action, forward_context, actor, resource,
+                                 transaction_id, headers, tenant_id=tenant_id, evidence=attestation)
+        if budget is not None and result.status == ActuationStatus.BLOCKED.value:
+            # Nothing was sent. An UNKNOWN outcome keeps its share of the budget.
+            await self.coordinator.velocity.release(*budget, now=spent.now)
+        return result
 
     # ---- Verifiable Delegation & Intent Binding ----
 

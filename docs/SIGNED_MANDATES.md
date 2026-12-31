@@ -18,12 +18,12 @@ A mandate is an Ed25519-signed claims object (`mcc_core.issue_mandate`):
 | `issuer` | granting authority (the signing key's `kid` is the trust anchor) |
 | `subject` | the delegate the mandate is issued to |
 | `action_scope` | glob patterns of permitted actions |
-| `resource_scope` | glob patterns of permitted resources |
+| `resource_scope` | glob patterns of permitted resources. Empty grants none; `["*"]` grants all |
 | `constraints` | bounds in the supported constraint contract (e.g. `{"max_amount": 5000}`; see below) |
 | `nbf` / `exp` | validity window |
 | `iat` | issuance timestamp |
 | `revocation_required` | whether a live revocation check is mandatory |
-| `policy_hash` | optional trust-set / policy-version binding |
+| `policy_hash` | the policy version the mandate was issued for. **Required by the gateway** (reported on `/health`) |
 | `tenant_id` | the tenant / security domain the mandate is valid in. **Required in strict tenant mode (the default; V05).** See *Tenant binding* below |
 | `kid` / `sig` | Ed25519 signature metadata |
 
@@ -76,8 +76,25 @@ low-level primitive any issuer uses. Issuers can pre-check with
   mandate signed by a `kid` outside the trust set is `UNTRUSTED_ISSUER`.
 * Removing an issuer's `kid` from the trust set revokes *every* mandate it
   issued (a coarse, key-level revocation), independent of the revocation list.
-* `policy_hash` optionally pins a mandate to a policy version, so a mandate
-  cannot be carried across a policy change it was not issued under.
+* `policy_hash` pins a mandate to a policy version, so a mandate cannot be
+  carried across a policy change it was not issued under. A gateway refuses a
+  mandate without it (`POLICY_BINDING_MISSING`). After a policy change standing
+  mandates have to be issued again.
+
+## What one mandate may spend
+
+`max_amount` bounds one operation **and**, by default, the total over the
+mandate's lifetime: a 5000 mandate cannot pay 4 × 4500. Further operations are
+`BLOCKED` with `MANDATE_BUDGET_EXCEEDED`.
+
+* A server-side cumulative limit for the action (a velocity limit with
+  `max_amount`, as the pilot gateway has for `send_payment`) replaces this
+  default. Configure one to let a standing mandate spend more over time.
+* Amounts are summed whatever their currency.
+* An operation blocked before dispatch gives its share back; one with an
+  unknown outcome does not.
+* The sum is kept in the velocity registry. With the in-memory backend it is
+  per process and lost on restart.
 
 ## Tenant binding (V05 remediation)
 

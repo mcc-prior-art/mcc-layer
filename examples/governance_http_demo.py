@@ -66,6 +66,7 @@ os.environ.update({
 })
 
 import gateway.app as gw  # noqa: E402  (imports AFTER env is set)
+from gateway.pilot_policy import pilot_policy_hash  # noqa: E402
 
 AGENT = {"x-api-key": AGENT_X_KEY}  # agent/x presents its own credential
 OP = {"x-operator-key": "op-key"}
@@ -89,6 +90,7 @@ def mandate(key, **over):
     kw = dict(issuer="axlogiq-demo", subject="agent/x", action_scope=["generic_op"],
               resource_scope=["res-1"], constraints={}, not_before=PAST, not_after=FUTURE,
               revocation_required=True,
+              policy_hash=pilot_policy_hash(),
               tenant_id="pilot")  # V05: the demo gateway's (default) tenant, strict tenant mode
     kw.update(over)
     return issue_mandate(key, **kw)

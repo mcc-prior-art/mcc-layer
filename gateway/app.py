@@ -69,7 +69,7 @@ from mcc_core.deployment_mode import (  # noqa: E402
     service_key_problems,
 )
 
-from .pilot_policy import PILOT_POLICY  # noqa: E402
+from .pilot_policy import PILOT_POLICY, pilot_policy_hash  # noqa: E402
 
 
 # ---------- Settings ----------
@@ -219,7 +219,7 @@ class Gateway:
         # The authority policy in force, and a hash that binds every decision
         # token to the exact configuration that produced it.
         self.authority = AuthorityModel.from_config(PILOT_POLICY)
-        self.policy_hash = sha256_hex(canonical_bytes(PILOT_POLICY))
+        self.policy_hash = pilot_policy_hash()
         # Action-specific profiles. Payment actions surface their authorization
         # fields as signed auth_claims; everything else uses the generic profile.
         self.profiles = ProfileRegistry.default_pilot()

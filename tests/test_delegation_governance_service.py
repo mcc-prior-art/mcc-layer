@@ -69,7 +69,7 @@ def _context(**overrides):
 def _delegation(owner_key, *, now, **overrides):
     kw = dict(
         owner_id="owner/alex", subject="agent/payments-bot", tenant_id=TENANT,
-        purpose=PURPOSE, action_scope=[ACTION], resource_scope=[RESOURCE],
+        purpose=PURPOSE, action_scope=[ACTION], policy_hash=POLICY_HASH, resource_scope=[RESOURCE],
         recipient_scope=["vendor-*"], currency="EUR", max_amount=500.0,
         not_before=now - 10, not_after=now + 3600, issued_at=now - 10,
         consent_ref="sha256:consent-abc",

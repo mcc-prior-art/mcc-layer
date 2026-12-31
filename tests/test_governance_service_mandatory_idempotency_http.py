@@ -110,7 +110,7 @@ def _build():
 
 def _mandate(issuer_key, **over):
     kw = dict(issuer="axlogiq", subject="agent/x", action_scope=[ACTION],
-              resource_scope=[RESOURCE], constraints={}, not_before=PAST,
+              policy_hash=POLICY, resource_scope=[RESOURCE], constraints={}, not_before=PAST,
               not_after=FUTURE, revocation_required=False,
               tenant_id="pilot")  # V05: the mount's (default) tenant, strict tenant mode
     kw.update(over)

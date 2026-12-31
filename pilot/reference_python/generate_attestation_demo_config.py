@@ -42,11 +42,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SECRETS = HERE / ".secrets-attestation-demo"
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from gateway.pilot_policy import pilot_policy_hash
 from mcc_core import SigningKey
 from mcc_core.mandate import issue_mandate
 
@@ -125,7 +126,7 @@ def main() -> int:
         mandate_issuer_key, issuer=DEMO_MANDATE_ISSUER_ID, subject=args.mandate_subject,
         action_scope=[DEMO_ACTION], resource_scope=[DEMO_RESOURCE],
         not_before=now, not_after=now + 30 * 24 * 3600,
-        tenant_id=args.tenant_id,
+        tenant_id=args.tenant_id, policy_hash=pilot_policy_hash(),
     )
     (SECRETS / "demo_mandate.json").write_text(json.dumps(demo_mandate, indent=2) + "\n")
 
