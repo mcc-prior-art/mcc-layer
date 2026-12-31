@@ -91,7 +91,7 @@ it — only the governed executor (inside the gateway) can reach it.
 |--------------------|----------------|------------------------|
 | `voltagent-agent`  | Reasoning, planning, tool selection, structured proposals, as principal **agent/notify-bot** | **No.** Holds only its own credential; no operator key, no shared tenant key, no external route. |
 | `voltagent-agent-unknown` | The same agent code as principal **agent/unknown** (the ESCALATE scenario); executes its own approved operation | **No.** Holds only its own credential, in its own container. |
-| `agent-credentials-init` | One-shot trusted provisioner: one credential per agent into that agent's own volume; SHA-256 registry for the gateway | Provisioning only; no network. |
+| `agent-credentials-init` | One-shot trusted provisioner: one credential per agent into that agent's own volume; registry of public keys for the gateway and quorum | Provisioning only; no network. |
 | `mcc-gateway`      | Policy, authority, decision tokens, approval, constraints, execution gate, governed executor, receipt verification, `EXECUTED`, audit chain | **Yes — sole authority.** |
 | `evaluator-quorum` | Independent N-of-M evaluator votes (holds evaluator keys) | Signs votes only; the gate still verifies. |
 | `external-service` | Controlled external pilot service; returns a receipt bound to the payload + correlation id | Executes the effect only when the governed executor calls it. |
@@ -106,8 +106,10 @@ principal runs in its **own** container and receives **only its own**
 credential: a file on a named volume (`agent-cred-<principal>`) mounted
 read-only at `/run/mcc-agent` in that container and no other. The volumes are
 filled by the one-shot `agent-credentials-init` service (the trusted
-provisioning boundary), which also writes the gateway's registry with SHA-256
-hashes only. No agent container receives the provisioning map, another agent's
+provisioning boundary), which also writes the gateway's registry with
+public keys only. The credential is an Ed25519 key: the agent signs every request
+to the gateway and the quorum, and neither accepts a bearer key from an agent
+(`MCC_REQUIRE_SIGNED_AGENTS`). No agent container receives the provisioning map, another agent's
 key, the tenant's shared key (`MCC_GATEWAY_API_KEY`) or the operator key, and
 `.env.pilot` contains no agent key at all. Rotate one agent with
 `make pilot-rotate-agent PRINCIPAL=agent/...`. Verified in real containers by

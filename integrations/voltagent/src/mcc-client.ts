@@ -21,6 +21,8 @@
  * non-executed status is never downgraded to EXECUTED.
  */
 
+import { type AgentSigning, SIGNATURE_HEADER } from "./request-signing.js";
+
 export type Verdict = "ALLOW" | "DENY" | "ESCALATE" | "CONSTRAIN";
 
 export interface Decision {
@@ -72,7 +74,9 @@ export class MccAmbiguousExecutionError extends MccError {}
 export interface MccClientOptions {
   gatewayUrl: string;
   quorumUrl: string;
-  apiKey: string;
+  /** The agent's bearer key, or `signing`. Exactly one of the two. */
+  apiKey?: string;
+  signing?: AgentSigning;
   /** Operator key. Only an OPERATOR holds this — never the agent's tool client. */
   operatorKey?: string;
   timeoutMs?: number;
@@ -93,15 +97,20 @@ interface ExecOutcome {
 export class MccClient {
   private readonly gatewayUrl: string;
   private readonly quorumUrl: string;
-  private readonly apiKey: string;
+  private readonly apiKey?: string;
+  private readonly signing?: AgentSigning;
   private readonly operatorKey?: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
 
   constructor(opts: MccClientOptions) {
+    if ((opts.apiKey === undefined) === (opts.signing === undefined)) {
+      throw new MccError("an MCC client needs exactly one of apiKey and signing (fail-closed)");
+    }
     this.gatewayUrl = opts.gatewayUrl.replace(/\/$/, "");
     this.quorumUrl = opts.quorumUrl.replace(/\/$/, "");
     this.apiKey = opts.apiKey;
+    this.signing = opts.signing;
     this.operatorKey = opts.operatorKey;
     this.timeoutMs = opts.timeoutMs ?? 15000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
@@ -109,10 +118,17 @@ export class MccClient {
 
   // ---- low-level HTTP (correlation id propagated on every request) --------- //
 
+  /** Proof of who is asking, for exactly this request. */
+  private proof(url: string, method: string, body: string): Record<string, string> {
+    if (!this.signing) return { "x-api-key": this.apiKey as string };
+    const { signer, gatewayAudience, quorumAudience } = this.signing;
+    const audience = url.startsWith(`${this.gatewayUrl}/`) ? gatewayAudience : quorumAudience;
+    return { [SIGNATURE_HEADER]: signer.sign(audience, method, url, body) };
+  }
+
   private headers(correlationId: string, operator: boolean): Record<string, string> {
     const h: Record<string, string> = {
       "content-type": "application/json",
-      "x-api-key": this.apiKey,
       [CORRELATION_HEADER]: correlationId,
     };
     if (operator) {
@@ -135,12 +151,17 @@ export class MccClient {
   ): Promise<Record<string, unknown>> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const sent = body === undefined ? undefined : JSON.stringify(body);
+    const headers = {
+      ...this.headers(correlationId, operator),
+      ...this.proof(url, method, sent ?? ""),
+    };
     let resp: Response;
     try {
       resp = await this.fetchImpl(url, {
         method,
-        headers: this.headers(correlationId, operator),
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers,
+        body: sent,
         signal: controller.signal,
       });
     } catch (err) {
@@ -180,13 +201,12 @@ export class MccClient {
     proposal: { actor: string; action: string; resource: string; context: Record<string, unknown> },
     correlationId: string,
   ): Promise<Decision> {
-    const data = await this.request(`${this.gatewayUrl}/evaluate`, "POST", correlationId, {
-      identity: proposal.actor,
-      actor_id: proposal.actor,
-      action: proposal.action,
-      resource_id: proposal.resource,
-      context: proposal.context,
-    });
+    const data = await this.request(
+      `${this.gatewayUrl}/evaluate`,
+      "POST",
+      correlationId,
+      evaluateBody(proposal),
+    );
     return {
       verdict: String(data.decision) as Verdict,
       reason: String(data.reason ?? ""),
@@ -232,13 +252,26 @@ export class MccClient {
     // (clamped) body the coordinator will.
     const originalContext =
       (decision.raw.context as Record<string, unknown>) ?? decision.forwardContext;
-    const data = await this.request(`${this.quorumUrl}/vote`, "POST", correlationId, {
+    const body: Record<string, unknown> = {
       actor: decision.actor,
       action: decision.action,
       resource: decision.resource,
       context: originalContext,
       nonce,
-    });
+    };
+    if (this.signing) {
+      // A signing agent has no key the quorum could forward to the gateway. It
+      // signs the quorum's /evaluate itself: this one question, once.
+      const evaluate = JSON.stringify(evaluateBody({ ...decision, context: originalContext }));
+      const signature = this.signing.signer.sign(
+        this.signing.gatewayAudience,
+        "POST",
+        `${this.gatewayUrl}/evaluate`,
+        evaluate,
+      );
+      body.evaluate_request = { body: evaluate, signature };
+    }
+    const data = await this.request(`${this.quorumUrl}/vote`, "POST", correlationId, body);
     return (data.votes as unknown[]) ?? [];
   }
 
@@ -640,6 +673,21 @@ export class MccClient {
       error: message,
     };
   }
+}
+
+function evaluateBody(p: {
+  actor: string;
+  action: string;
+  resource: string;
+  context: Record<string, unknown>;
+}): Record<string, unknown> {
+  return {
+    identity: p.actor,
+    actor_id: p.actor,
+    action: p.action,
+    resource_id: p.resource,
+    context: p.context,
+  };
 }
 
 /** A safe, non-sensitive summary of the governed executor's receipt. */

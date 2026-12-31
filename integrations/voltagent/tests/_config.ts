@@ -1,5 +1,8 @@
 /** Shared configuration for the integration tests. */
 
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 export const SKIP_INTEGRATION = process.env.MCC_SKIP_INTEGRATION === "1";
 
 // Fixed loopback ports for the in-process MCC test stack (started by globalSetup).
@@ -19,5 +22,17 @@ export const OPERATOR_KEY = "op-key";
  */
 export function agentKey(principal: string): string {
   return `${API_KEY}::agent::${principal}`;
+}
+/** Where the test stack's provisioner writes one signing credential per agent. */
+export const AGENT_DIR = join(tmpdir(), `mcc-voltagent-agents-${GATEWAY_PORT}`);
+/** The environment of the container that is `principal` in the Docker pilots. */
+export function signingAgentEnv(principal: string): NodeJS.ProcessEnv {
+  return {
+    MCC_GATEWAY_URL: GATEWAY_URL,
+    MCC_QUORUM_URL: QUORUM_URL,
+    MCC_AGENT_CREDENTIAL_FILE: join(AGENT_DIR, principal.split("/")[1] ?? "", "credential.json"),
+    MCC_AGENT_SIGNATURE_AUDIENCE: "test-gateway",
+    MCC_QUORUM_SIGNATURE_AUDIENCE: "test-quorum",
+  };
 }
 export const REPO_ROOT = new URL("../../../", import.meta.url).pathname;

@@ -51,6 +51,11 @@
 > section 3.B:** the signed registry bundle with rollback protection, and the
 > re-check of the credential at dispatch.
 
+> **Status update (F3, VoltAgent):** the VoltAgent client, its evaluator quorum
+> and the three VoltAgent composes use signed requests. The quorum receives the
+> `/evaluate` request signed by the agent instead of the agent's key, and asks
+> the revocation list. **Open:** the Python agents of the other pilot composes.
+
 ## 1. Objective and threat model
 
 **Objective.** A fully compromised agent B must not acquire agent A's identity

@@ -17,6 +17,10 @@ other) and writes the gateway's registry with SHA-256 hashes only.
   rewritten every run, so a rotated key's predecessor stops authenticating as
   soon as the gateway reloads the registry (today: at gateway start).
 * Raw keys are never printed or logged; only credential ids are.
+* ``--signed`` gives every agent an Ed25519 key to sign its requests with
+  (``mcc_core.agent_signature``) instead of a bearer key. The registry then
+  holds public keys. An existing bearer credential is replaced by a signing
+  one; the way back is refused, because it would quietly weaken the agent.
 
 Agent side
 ----------
@@ -29,6 +33,7 @@ setting.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -38,10 +43,20 @@ import tempfile
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    PublicFormat,
+    load_pem_private_key,
+)
+
 from .agent_identity import AgentCredentialRegistry, hash_agent_key
 
 CREDENTIAL_FILE_NAME = "credential.json"
 CREDENTIAL_FIELDS = frozenset({"tenant_id", "principal_id", "credential_id", "api_key"})
+SIGNING_CREDENTIAL_FIELDS = CREDENTIAL_FIELDS - {"api_key"} | {"signing_key"}
 
 
 class AgentCredentialFileError(ValueError):
@@ -60,27 +75,33 @@ class AgentCredential:
                 f"{self.principal_id!r}, credential_id={self.credential_id!r}, api_key=<redacted>)")
 
 
-def _validate_credential(doc) -> AgentCredential:
-    if not isinstance(doc, dict) or set(doc) != CREDENTIAL_FIELDS:
-        raise AgentCredentialFileError(
-            f"credential file must contain exactly {sorted(CREDENTIAL_FIELDS)}")
-    for field in sorted(CREDENTIAL_FIELDS):
+def _check_fields(doc, fields=CREDENTIAL_FIELDS) -> None:
+    if not isinstance(doc, dict) or set(doc) != fields:
+        raise AgentCredentialFileError(f"credential file must contain exactly {sorted(fields)}")
+    for field in sorted(fields):
         value = doc[field]
         if not isinstance(value, str) or not value or value != value.strip():
             raise AgentCredentialFileError(f"credential field {field!r} must be a non-empty, unpadded string")
-    return AgentCredential(doc["tenant_id"], doc["principal_id"], doc["credential_id"], doc["api_key"])
 
 
 def load_agent_credential(path: Optional[str]) -> AgentCredential:
     """Load the ONE credential this agent was provisioned with (fail-closed)."""
     if not path or not str(path).strip():
         raise AgentCredentialFileError("MCC_AGENT_CREDENTIAL_FILE is not set")
+    doc = _read_json(path)
+    if isinstance(doc, dict) and "signing_key" in doc:
+        raise AgentCredentialFileError(
+            "this credential signs requests (mcc_client.request_signing); it has no bearer key")
+    _check_fields(doc)
+    return AgentCredential(doc["tenant_id"], doc["principal_id"], doc["credential_id"], doc["api_key"])
+
+
+def _read_json(path: str):
     try:
         with open(path, "r", encoding="utf-8") as f:
-            doc = json.load(f)
+            return json.load(f)
     except (OSError, ValueError) as exc:
         raise AgentCredentialFileError(f"cannot read agent credential file: {type(exc).__name__}") from None
-    return _validate_credential(doc)
 
 
 def agent_credential_from_env(env=None) -> AgentCredential:
@@ -96,6 +117,47 @@ def agent_credential_from_env(env=None) -> AgentCredential:
 
 
 # ---------------------------------------------------------------- provisioning
+
+def _public_key(signing_key) -> str:
+    """The registry's form of the public half of a PEM signing key."""
+    try:
+        key = load_pem_private_key(signing_key.encode("ascii"), password=None)
+    except (AttributeError, TypeError, ValueError):
+        key = None
+    if not isinstance(key, Ed25519PrivateKey):
+        raise AgentCredentialFileError("signing_key must be an unencrypted Ed25519 PEM key")
+    raw = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return base64.b64encode(raw).decode("ascii")
+
+
+def _issue(tenant_id: str, principal: str, *, signed: bool) -> Dict[str, str]:
+    slug = _SLUG.sub("-", principal).strip("-") or "agent"
+    doc = {"tenant_id": tenant_id, "principal_id": principal,
+           "credential_id": f"{slug}-{secrets.token_hex(4)}"}
+    if signed:
+        doc["signing_key"] = Ed25519PrivateKey.generate().private_bytes(
+            Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode("ascii").strip()
+    else:
+        doc["api_key"] = secrets.token_urlsafe(32)
+    return doc
+
+
+def _signs(path: str) -> bool:
+    try:
+        return "signing_key" in _read_json(path)
+    except (AgentCredentialFileError, TypeError):
+        return False
+
+
+def _reusable(path: str, tenant_id: str, principal: str, *, signed: bool) -> Optional[Dict[str, str]]:
+    """The credential already in ``path``, or None if it has to be replaced."""
+    doc = _read_json(path)
+    has_signing_key = isinstance(doc, dict) and "signing_key" in doc
+    _check_fields(doc, SIGNING_CREDENTIAL_FIELDS if has_signing_key else CREDENTIAL_FIELDS)
+    if doc["tenant_id"] != tenant_id or doc["principal_id"] != principal:
+        raise ValueError(f"existing credential in {os.path.dirname(path)} belongs to another "
+                         "principal/tenant; refusing to reuse it")
+    return doc if has_signing_key == signed else None
 
 _SLUG = re.compile(r"[^A-Za-z0-9]+")
 
@@ -121,10 +183,12 @@ def _write_private(path: str, data: str, mode: int, owner: Optional[Tuple[int, i
 
 
 def provision(*, registry_path: str, tenant_id: str, agents: List[Tuple[str, str]],
-              rotate: frozenset = frozenset(), owner: Optional[Tuple[int, int]] = None) -> Dict[str, str]:
+              rotate: frozenset = frozenset(), owner: Optional[Tuple[int, int]] = None,
+              signed: bool = False) -> Dict[str, str]:
     """Ensure each ``(principal_id, directory)`` holds exactly its own
-    credential, then write the hash-only registry. Returns principal ->
-    credential_id (never a key). Fail-closed on any ambiguity."""
+    credential, then write the registry (hashes, or with ``signed`` public
+    keys, only). Returns principal -> credential_id (never a key). Fail-closed
+    on any ambiguity."""
     if not tenant_id or tenant_id != tenant_id.strip():
         raise ValueError("tenant_id must be a non-empty, unpadded string")
     if not agents:
@@ -149,23 +213,20 @@ def provision(*, registry_path: str, tenant_id: str, agents: List[Tuple[str, str
             os.chown(directory, *owner)
         path = os.path.join(directory, CREDENTIAL_FILE_NAME)
         credential = None
-        if os.path.exists(path) and principal not in rotate:
-            credential = load_agent_credential(path)
-            if credential.tenant_id != tenant_id or credential.principal_id != principal:
-                raise ValueError(f"existing credential in {directory} belongs to another "
-                                 "principal/tenant; refusing to reuse it")
+        if os.path.exists(path):
+            if not signed and _signs(path):
+                raise ValueError(f"{principal} signs its requests; refusing to go back to a bearer "
+                                 "key (run with --signed)")
+            if principal not in rotate:
+                credential = _reusable(path, tenant_id, principal, signed=signed)
         if credential is None:
-            slug = _SLUG.sub("-", principal).strip("-") or "agent"
-            credential = AgentCredential(tenant_id, principal,
-                                         f"{slug}-{secrets.token_hex(4)}", secrets.token_urlsafe(32))
-            _write_private(path, json.dumps({
-                "tenant_id": credential.tenant_id, "principal_id": credential.principal_id,
-                "credential_id": credential.credential_id, "api_key": credential.api_key}),
-                0o400, owner)
-        entries.append({"credential_id": credential.credential_id, "tenant_id": tenant_id,
-                        "principal_id": principal, "key_sha256": hash_agent_key(credential.api_key),
-                        "status": "active"})
-        issued[principal] = credential.credential_id
+            credential = _issue(tenant_id, principal, signed=signed)
+            _write_private(path, json.dumps(credential), 0o400, owner)
+        proof = ({"public_key": _public_key(credential["signing_key"])} if signed
+                 else {"key_sha256": hash_agent_key(credential["api_key"])})
+        entries.append({"credential_id": credential["credential_id"], "tenant_id": tenant_id,
+                        "principal_id": principal, "status": "active", **proof})
+        issued[principal] = credential["credential_id"]
 
     config = {"agents": entries}
     AgentCredentialRegistry.from_config(config)          # the gateway's own strict validation
@@ -189,22 +250,25 @@ def _parse_owner(spec: str) -> Tuple[int, int]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Provision per-agent credentials (trusted boundary only).")
-    ap.add_argument("--registry", required=True, help="hash-only registry for MCC_AGENT_CREDENTIALS_CONFIG")
+    ap.add_argument("--registry", required=True, help="registry (no secrets) for MCC_AGENT_CREDENTIALS_CONFIG")
     ap.add_argument("--tenant-id", required=True)
     ap.add_argument("--agent", action="append", type=_parse_agent, default=[],
                     metavar="PRINCIPAL=DIR", help="one per agent; DIR is that agent's own credential directory")
     ap.add_argument("--rotate", action="append", default=[], metavar="PRINCIPAL")
     ap.add_argument("--owner", type=_parse_owner, help="UID:GID that owns each credential file (the agent's runtime user)")
+    ap.add_argument("--signed", action="store_true",
+                    help="agents sign their requests with an Ed25519 key instead of sending a bearer key")
     args = ap.parse_args(argv)
     try:
         issued = provision(registry_path=args.registry, tenant_id=args.tenant_id, agents=args.agent,
-                           rotate=frozenset(args.rotate), owner=args.owner)
+                           rotate=frozenset(args.rotate), owner=args.owner,
+                           signed=args.signed)
     except (ValueError, OSError) as exc:
         print(f"FAILED: agent credential provisioning refused: {exc} (fail-closed)", file=sys.stderr)
         return 1
     for principal, credential_id in issued.items():
         print(f"provisioned {principal}: credential_id={credential_id} (key written to its own directory only)")
-    print(f"registry: {len(issued)} agent(s) -> {args.registry} (hashes only)")
+    print(f"registry: {len(issued)} agent(s) -> {args.registry} ({'public keys' if args.signed else 'hashes'} only)")
     return 0
 
 

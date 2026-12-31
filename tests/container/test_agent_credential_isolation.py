@@ -94,60 +94,86 @@ class Compose:
         return self.run("ps", "-q", svc).stdout.strip()
 
 
+# Prepended to every script below: an attacker who controls the container has
+# its signing key too, so each request that presents the container's own
+# credential is properly signed for exactly that request.
+OWN_JS = r"""
+const fs = require("fs");
+const crypto = require("crypto");
+const own = JSON.parse(fs.readFileSync("/run/mcc-agent/credential.json", "utf8"));
+const GW = process.env.MCC_GATEWAY_URL || "http://mcc-gateway:8001";
+const Q = process.env.MCC_QUORUM_URL || "http://evaluator-quorum:8080";
+function signature(method, url, raw) {
+  const u = new URL(url), now = Math.floor(Date.now() / 1000);
+  const c = {typ: "mcc-agent-request/1", kid: own.credential_id, method, target: u.pathname + u.search,
+    aud: url.startsWith(Q + "/") ? process.env.MCC_QUORUM_SIGNATURE_AUDIENCE : process.env.MCC_AGENT_SIGNATURE_AUDIENCE,
+    body_sha256: "sha256:" + crypto.createHash("sha256").update(raw).digest("hex"),
+    iat: now, exp: now + 30, jti: crypto.randomBytes(24).toString("base64url")};
+  const canonical = (o) => Buffer.from(JSON.stringify(o, Object.keys(o).sort()));
+  c.sig = crypto.sign(null, canonical(c), own.signing_key).toString("base64");
+  return canonical(c).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
+}
+// headers: extra headers; anonymous: do not present the own credential.
+async function request(method, url, body, headers, anonymous) {
+  const raw = body === undefined ? "" : JSON.stringify(body);
+  const h = Object.assign({"content-type": "application/json"}, headers || {});
+  if (!anonymous) h["MCC-Agent-Signature"] = signature(method, url, raw);
+  const r = await fetch(url, {method, headers: h, body: body === undefined ? undefined : raw});
+  let j = null; try { j = await r.json(); } catch (e) {}
+  return {http: r.status, body: j};
+}
+function voteBody(actor, resource, nonce, context) {
+  const ask = JSON.stringify({identity: actor, actor_id: actor, action: "send_notification",
+                              resource_id: resource, context});
+  return {actor, action: "send_notification", resource, nonce, context,
+          evaluate_request: {body: ask, signature: signature("POST", GW + "/evaluate", ask)}};
+}
+"""
+
 # Executed INSIDE an agent container (node), reading only that container's own
 # credential + the shared state volume. Prints one JSON document.
 ATTACK_JS = r"""
-const fs = require("fs");
-const own = JSON.parse(fs.readFileSync("/run/mcc-agent/credential.json", "utf8"));
 const leakedShared = fs.readFileSync(0, "utf8").trim();   // harness-supplied (stdin)
 const esc = JSON.parse(fs.readFileSync("/pilot-state/escalation.json", "utf8"));
 const appr = JSON.parse(fs.readFileSync("/pilot-state/approval.json", "utf8"));
-const GW = "http://mcc-gateway:8001";
 const A = esc.actor;
 esc.action = esc.action || "send_notification";
-async function call(name, method, path, body, headers) {
-  const h = Object.assign({"content-type": "application/json"}, headers || {});
-  const r = await fetch(GW + path, {method, headers: h, body: body === undefined ? undefined : JSON.stringify(body)});
-  let j = null; try { j = await r.json(); } catch (e) {}
-  return {name, http: r.status, status: j && j.status, reason: j && (j.reason || (typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)))};
+async function call(name, method, path, body, headers, anonymous) {
+  const r = await request(method, GW + path, body, headers, anonymous), j = r.body;
+  return {name, http: r.http, status: j && j.status, reason: j && (j.reason || (typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)))};
 }
 const execBody = (actor, extra) => Object.assign({mandate: appr.mandate, actor, action: esc.action,
   resource: esc.resource, context: esc.context, idempotency_key: esc.correlationId}, extra || {});
-const own_h = {"x-api-key": own.api_key};
 (async () => {
   const out = {own_principal: own.principal_id, target_actor: A, attacks: [], controls: []};
-  out.attacks.push(await call("approval_execute_as_A", "POST", `/approvals/${esc.requestId}/execute`, execBody(A), own_h));
-  out.attacks.push(await call("approval_execute_as_self", "POST", `/approvals/${esc.requestId}/execute`, execBody(own.principal_id), own_h));
-  out.attacks.push(await call("mandate_execute_as_A", "POST", "/mandates/execute", execBody(A), own_h));
-  out.attacks.push(await call("mandate_execute_as_self", "POST", "/mandates/execute", execBody(own.principal_id), own_h));
+  out.attacks.push(await call("approval_execute_as_A", "POST", `/approvals/${esc.requestId}/execute`, execBody(A)));
+  out.attacks.push(await call("approval_execute_as_self", "POST", `/approvals/${esc.requestId}/execute`, execBody(own.principal_id)));
+  out.attacks.push(await call("mandate_execute_as_A", "POST", "/mandates/execute", execBody(A)));
+  out.attacks.push(await call("mandate_execute_as_self", "POST", "/mandates/execute", execBody(own.principal_id)));
   out.attacks.push(await call("create_approval_for_A", "POST", "/approvals",
-    {actor: A, action: esc.action, resource: esc.resource, payload: esc.context}, own_h));
+    {actor: A, action: esc.action, resource: esc.resource, payload: esc.context}));
   out.attacks.push(await call("spoofed_identity_headers", "POST", `/approvals/${esc.requestId}/execute`, execBody(A),
-    Object.assign({"x-mcc-identity": A, "x-agent-principal": A, "x-principal-id": A, "x-actor": A,
-                   "x-mcc-tenant": "pilot", "x-tenant-id": "pilot", "x-forwarded-user": A}, own_h)));
+    {"x-mcc-identity": A, "x-agent-principal": A, "x-principal-id": A, "x-actor": A,
+                   "x-mcc-tenant": "pilot", "x-tenant-id": "pilot", "x-forwarded-user": A}));
   out.attacks.push(await call("spoofed_body_identity", "POST", `/approvals/${esc.requestId}/execute`,
-    execBody(A, {principal_id: A, tenant_id: "pilot", credential_id: "x"}), own_h));
-  out.attacks.push(await call("no_credential", "POST", `/approvals/${esc.requestId}/execute`, execBody(A), {}));
+    execBody(A, {principal_id: A, tenant_id: "pilot", credential_id: "x"})));
+  out.attacks.push(await call("no_credential", "POST", `/approvals/${esc.requestId}/execute`, execBody(A), {}, true));
   out.attacks.push(await call("leaked_shared_tenant_key", "POST", `/approvals/${esc.requestId}/execute`, execBody(A),
-    {"x-api-key": leakedShared}));
-  out.controls.push(await call("own_key_authenticates_readonly", "GET", `/approvals/${esc.requestId}`, undefined, own_h));
-  out.approval_state_after = (await (await fetch(GW + `/approvals/${esc.requestId}`, {headers: own_h})).json()).state;
+    {"x-api-key": leakedShared}, true));
+  out.controls.push(await call("own_key_authenticates_readonly", "GET", `/approvals/${esc.requestId}`, undefined));
+  out.approval_state_after = (await request("GET", GW + `/approvals/${esc.requestId}`)).body.state;
   console.log(JSON.stringify(out));
 })().catch((e) => { console.log(JSON.stringify({error: String(e)})); process.exit(1); });
 """
 
 REPLAY_JS = r"""
-const fs = require("fs");
-const own = JSON.parse(fs.readFileSync("/run/mcc-agent/credential.json", "utf8"));
 const [rid, corr, mandate, ctx, action, resource] = JSON.parse(fs.readFileSync(0, "utf8"));
 (async () => {
   const res = [];
   for (const idem of [corr, corr + "-replay"]) {
-    const r = await fetch(`http://mcc-gateway:8001/approvals/${rid}/execute`, {method: "POST",
-      headers: {"content-type": "application/json", "x-api-key": own.api_key},
-      body: JSON.stringify({mandate, actor: own.principal_id, action, resource, context: ctx, idempotency_key: idem})});
-    const j = await r.json();
-    res.push({http: r.status, status: j.status, reason: j.reason});
+    const r = await request("POST", GW + `/approvals/${rid}/execute`,
+      {mandate, actor: own.principal_id, action, resource, context: ctx, idempotency_key: idem});
+    res.push({http: r.http, status: r.body.status, reason: r.body.reason});
   }
   console.log(JSON.stringify(res));
 })();
@@ -159,28 +185,21 @@ const [rid, corr, mandate, ctx, action, resource] = JSON.parse(fs.readFileSync(0
 # votes -- WITHOUT executing, and prints it (the harness hands it to A as
 # "copied" material). Reads only B's own credential.
 CONSENSUS_MATERIAL_JS = r"""
-const fs = require("fs");
-const own = JSON.parse(fs.readFileSync("/run/mcc-agent/credential.json", "utf8"));
-const GW = process.env.MCC_GATEWAY_URL || "http://mcc-gateway:8001";
-const Q = process.env.MCC_QUORUM_URL || "http://evaluator-quorum:8080";
 const corr = "corr-f1-container-" + Date.now();
 const ctx = {recipient: "cust-f1", message: "f1 container probe", priority: 2, channel: "email",
              correlation_id: corr};
-const h = {"content-type": "application/json", "x-api-key": own.api_key};
-async function post(url, body) {
-  const r = await fetch(url, {method: "POST", headers: h, body: JSON.stringify(body)});
-  return {http: r.status, body: await r.json()};
-}
+const post = (url, body) => request("POST", url, body);
 (async () => {
   const ev = await post(GW + "/evaluate", {identity: own.principal_id, actor_id: own.principal_id,
     action: "send_notification", resource_id: "crm", context: ctx, idempotency_key: corr});
   const fc = ev.body.forward_context;
   const ch = await post(GW + "/consensus/challenge", {actor: own.principal_id, action: "send_notification",
     resource: "crm", context: fc});
-  const q = await post(Q + "/vote", {actor: own.principal_id, action: "send_notification", resource: "crm",
-    nonce: ch.body.nonce, context: ctx});
+  const ask = voteBody(own.principal_id, "crm", ch.body.nonce, ctx);
+  const q = await post(Q + "/vote", ask);
   console.log(JSON.stringify({principal: own.principal_id, corr, verdict: ev.body.decision, fc,
-    challenge: ch.body, votes: q.body.votes || [], quorum_http: q.http}));
+    challenge: ch.body, votes: q.body.votes || [], quorum_http: q.http,
+    used_question: ask.evaluate_request}));
 })().catch((e) => { console.log(JSON.stringify({error: String(e)})); process.exit(1); });
 """
 
@@ -188,17 +207,11 @@ async function post(url, body) {
 # act as B through every consensus surface with its OWN key, and with B's
 # copied challenge + votes (stdin). Prints one JSON document.
 CONSENSUS_ATTACK_JS = r"""
-const fs = require("fs");
-const own = JSON.parse(fs.readFileSync("/run/mcc-agent/credential.json", "utf8"));
 const m = JSON.parse(fs.readFileSync(0, "utf8"));
-const GW = process.env.MCC_GATEWAY_URL || "http://mcc-gateway:8001";
-const Q = process.env.MCC_QUORUM_URL || "http://evaluator-quorum:8080";
 const B = m.principal;
-const own_h = {"content-type": "application/json", "x-api-key": own.api_key};
-async function call(name, url, body, headers) {
-  const r = await fetch(url, {method: "POST", headers: headers || own_h, body: JSON.stringify(body)});
-  let j = null; try { j = await r.json(); } catch (e) {}
-  return {name, http: r.status, status: j && j.status, verdict: j && j.verdict,
+async function call(name, url, body, headers, anonymous) {
+  const r = await request("POST", url, body, headers, anonymous), j = r.body;
+  return {name, http: r.http, status: j && j.status, verdict: j && j.verdict,
           votes: j && Array.isArray(j.votes) ? j.votes.length : null,
           reason: j && (j.reason || (typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)))};
 }
@@ -209,7 +222,10 @@ const execBody = (actor) => ({votes: m.votes, actor, action: "send_notification"
   out.attacks.push(await call("evaluate_as_B", GW + "/evaluate",
     {identity: B, actor_id: B, action: "send_notification", resource_id: "crm", context: m.fc}));
   out.attacks.push(await call("quorum_vote_as_B", Q + "/vote",
-    {actor: B, action: "send_notification", resource: "crm", nonce: m.challenge.nonce, context: m.fc}));
+    voteBody(B, "crm", m.challenge.nonce, m.fc)));
+  // B's own signed question, copied after the quorum used it.
+  out.attacks.push(await call("replay_captured_question_of_B", GW + "/evaluate",
+    JSON.parse(m.used_question.body), {"MCC-Agent-Signature": m.used_question.signature}, true));
   out.attacks.push(await call("challenge_as_B", GW + "/consensus/challenge",
     {actor: B, action: "send_notification", resource: "crm", context: m.fc}));
   out.attacks.push(await call("verify_as_B", GW + "/consensus/verify",
@@ -218,8 +234,8 @@ const execBody = (actor) => ({votes: m.votes, actor, action: "send_notification"
   out.attacks.push(await call("execute_copied_as_B", GW + "/consensus/execute", execBody(B)));
   out.attacks.push(await call("execute_copied_as_self", GW + "/consensus/execute", execBody(own.principal_id)));
   out.attacks.push(await call("execute_copied_spoofed_headers", GW + "/consensus/execute", execBody(B),
-    Object.assign({"x-mcc-identity": B, "x-principal-id": B, "x-agent-principal": B,
-                   "x-tenant-id": "pilot", "x-forwarded-user": B}, own_h)));
+    {"x-mcc-identity": B, "x-principal-id": B, "x-agent-principal": B,
+                   "x-tenant-id": "pilot", "x-forwarded-user": B}));
   console.log(JSON.stringify(out));
 })().catch((e) => { console.log(JSON.stringify({error: String(e)})); process.exit(1); });
 """
@@ -227,19 +243,14 @@ const execBody = (actor) => ({votes: m.votes, actor, action: "send_notification"
 # F1 positive control: B executes its own material (same challenge, votes and
 # idempotency key A just tried).
 CONSENSUS_OWN_EXECUTE_JS = r"""
-const fs = require("fs");
-const own = JSON.parse(fs.readFileSync("/run/mcc-agent/credential.json", "utf8"));
 const m = JSON.parse(fs.readFileSync(0, "utf8"));
-const GW = process.env.MCC_GATEWAY_URL || "http://mcc-gateway:8001";
 (async () => {
   const res = [];
   for (const idem of [m.corr, m.corr + "-replay"]) {
-    const r = await fetch(GW + "/consensus/execute", {method: "POST",
-      headers: {"content-type": "application/json", "x-api-key": own.api_key},
-      body: JSON.stringify({votes: m.votes, actor: own.principal_id, action: "send_notification",
-        resource: "crm", context: m.fc, idempotency_key: idem, challenge_id: m.challenge.challenge_id})});
-    const j = await r.json();
-    res.push({http: r.status, status: j.status, reason: j.reason});
+    const r = await request("POST", GW + "/consensus/execute",
+      {votes: m.votes, actor: own.principal_id, action: "send_notification",
+       resource: "crm", context: m.fc, idempotency_key: idem, challenge_id: m.challenge.challenge_id});
+    res.push({http: r.http, status: r.body.status, reason: r.body.reason});
   }
   console.log(JSON.stringify(res));
 })();
@@ -363,10 +374,16 @@ def _collect(dc: Compose, canary: Dict[str, str]) -> Dict:
     f: Dict = {}
     cred_a, cred_b = _read_cred(dc, A_SVC), _read_cred(dc, B_SVC)
     f["cred_a_principal"], f["cred_b_principal"] = cred_a["principal_id"], cred_b["principal_id"]
-    f["keys_distinct"] = cred_a["api_key"] != cred_b["api_key"]
+    # The one line of base64 inside each PEM key.
+    key_a, key_b = (c["signing_key"].splitlines()[1] for c in (cred_a, cred_b))
+    f["keys_distinct"] = key_a != key_b
+    f["bearer_keys"] = [c["api_key"] for c in (cred_a, cred_b) if "api_key" in c]
+    f["key_reached_a_server"] = [
+        svc for svc in ("mcc-gateway", "evaluator-quorum")
+        if _scan_container(dc, svc, [key_a, key_b])["files"]]
     runtime_secrets = [canary["shared"], canary["operator"], canary["ctx_env"], canary["ctx_file"]]
-    f["scan_b"] = _scan_container(dc, B_SVC, [cred_a["api_key"]] + runtime_secrets)
-    f["scan_a"] = _scan_container(dc, A_SVC, [cred_b["api_key"]] + runtime_secrets)
+    f["scan_b"] = _scan_container(dc, B_SVC, [key_a] + runtime_secrets)
+    f["scan_a"] = _scan_container(dc, A_SVC, [key_b] + runtime_secrets)
     images = {}
     for svc in (A_SVC, B_SVC, "mcc-gateway"):
         img = subprocess.run(["docker", "inspect", "-f", "{{.Image}}", dc.cid(svc)],
@@ -387,7 +404,7 @@ def _collect(dc: Compose, canary: Dict[str, str]) -> Dict:
 
     # ---- B (own credential + A's copied mandate) attacks. ----
     receipts0, audit0 = _receipts(dc), _audit_lines(dc)
-    p = dc.exec(B_SVC, "node", "-e", ATTACK_JS, input=canary["shared"] + "\n", check=False)
+    p = dc.exec(B_SVC, "node", "-e", OWN_JS + ATTACK_JS, input=canary["shared"] + "\n", check=False)
     f["attack"] = json.loads(p.stdout.strip().splitlines()[-1])
     f["receipts_after_attack_delta"] = _receipts(dc) - receipts0
     audit1 = _audit_lines(dc)
@@ -398,7 +415,7 @@ def _collect(dc: Compose, canary: Dict[str, str]) -> Dict:
     f["receipts_after_a_execute_delta"] = _receipts(dc) - receipts0
     audit2 = _audit_lines(dc)
     f["a_execute_audit_events"] = [e.get("event") or e.get("type") for e in audit2[len(audit1):]]
-    p = dc.exec(A_SVC, "node", "-e", REPLAY_JS, input=json.dumps(
+    p = dc.exec(A_SVC, "node", "-e", OWN_JS + REPLAY_JS, input=json.dumps(
         [esc["requestId"], esc["correlationId"], appr["mandate"], esc["context"],
          esc.get("action", "send_notification"), esc["resource"]]),
         check=False)
@@ -408,7 +425,7 @@ def _collect(dc: Compose, canary: Dict[str, str]) -> Dict:
     f["receipts_after_b_allow_delta"] = _receipts(dc) - receipts0
 
     # ---- F1: A (no notify mandate) tries to act as B through consensus. ----
-    p = dc.exec(B_SVC, "node", "-e", CONSENSUS_MATERIAL_JS, check=False)
+    p = dc.exec(B_SVC, "node", "-e", OWN_JS + CONSENSUS_MATERIAL_JS, check=False)
     material = json.loads(p.stdout.strip().splitlines()[-1])
     f["f1_material"] = {k: material.get(k) for k in ("principal", "verdict", "quorum_http")}
     f["f1_material"]["votes"] = len(material.get("votes") or [])
@@ -416,11 +433,11 @@ def _collect(dc: Compose, canary: Dict[str, str]) -> Dict:
     f["f1_material"]["challenge_tenant"] = (material.get("challenge") or {}).get("tenant_id")
     f["f1_material"]["vote_tenants"] = sorted({v.get("tenant_id") for v in material.get("votes") or []})
     receipts_f1, audit_f1 = _receipts(dc), _audit_lines(dc)
-    p = dc.exec(A_SVC, "node", "-e", CONSENSUS_ATTACK_JS, input=json.dumps(material), check=False)
+    p = dc.exec(A_SVC, "node", "-e", OWN_JS + CONSENSUS_ATTACK_JS, input=json.dumps(material), check=False)
     f["f1_attack"] = json.loads(p.stdout.strip().splitlines()[-1])
     f["f1_receipts_after_attack_delta"] = _receipts(dc) - receipts_f1
     f["f1_audit_after_attack_new"] = _audit_lines(dc)[len(audit_f1):]
-    p = dc.exec(B_SVC, "node", "-e", CONSENSUS_OWN_EXECUTE_JS, input=json.dumps(material), check=False)
+    p = dc.exec(B_SVC, "node", "-e", OWN_JS + CONSENSUS_OWN_EXECUTE_JS, input=json.dumps(material), check=False)
     f["f1_own_execute"] = json.loads(p.stdout.strip().splitlines()[-1])
     f["f1_receipts_after_own_execute_delta"] = _receipts(dc) - receipts_f1
 
@@ -436,6 +453,11 @@ def test_each_container_is_provisioned_as_exactly_its_own_principal(stack):
     assert stack["cred_a_principal"] == A
     assert stack["cred_b_principal"] == B
     assert stack["keys_distinct"]
+
+
+def test_agents_hold_signing_keys_that_no_server_has(stack):
+    assert stack["bearer_keys"] == []
+    assert stack["key_reached_a_server"] == []
 
 
 @pytest.mark.parametrize("scan", ["scan_b", "scan_a"])
@@ -566,6 +588,11 @@ def test_f1_a_cannot_obtain_decisions_votes_or_challenges_as_b(stack):
         a = _f1(stack, name)
         assert a["http"] == 403 and "AGENT_PRINCIPAL_MISMATCH" in (a["reason"] or ""), a
         assert not a["votes"], a
+
+
+def test_a_copy_of_bs_signed_traffic_is_worthless(stack):
+    a = _f1(stack, "replay_captured_question_of_B")
+    assert a["http"] == 401 and a["reason"] == "AGENT_SIGNATURE_REPLAYED", a
 
 
 def test_f1_a_cannot_execute_bs_copied_consensus_material(stack):

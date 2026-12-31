@@ -63,10 +63,12 @@ def agent_key(principal_id: str) -> str:
     return f"{API_KEY}::agent::{principal_id}"
 
 
-def _agent_registry_config(extra_credentials=()):
+def _agent_registry_config(extra_credentials=(), signers=()):
     """``extra_credentials``: (credential_id, tenant_id, principal_id, raw_key,
     status) tuples added to the standard principals (e.g. another tenant's
-    agent or a revoked credential, for identity-attack tests)."""
+    agent or a revoked credential, for identity-attack tests).
+    ``signers``: (principal_id, SigningKey) of agents that sign their requests;
+    the key id is the credential id."""
     from gateway.agent_identity import hash_agent_key
     return {"agents": [
         {"credential_id": f"cred-{p}", "tenant_id": TENANT_ID, "principal_id": p,
@@ -74,19 +76,23 @@ def _agent_registry_config(extra_credentials=()):
         for p in AGENT_PRINCIPALS] + [
         {"credential_id": cid, "tenant_id": tenant, "principal_id": principal,
          "key_sha256": hash_agent_key(raw), "status": status}
-        for cid, tenant, principal, raw, status in extra_credentials]}
+        for cid, tenant, principal, raw, status in extra_credentials] + [
+        {"credential_id": key.kid, "tenant_id": TENANT_ID, "principal_id": principal,
+         "public_key": key.public_key_b64(), "status": "active"}
+        for principal, key in signers]}
 
 
-def _agent_registry(extra_credentials=()):
+def _agent_registry(extra_credentials=(), signers=()):
     from gateway.agent_identity import AgentCredentialRegistry
-    return AgentCredentialRegistry.from_config(_agent_registry_config(extra_credentials))
+    return AgentCredentialRegistry.from_config(_agent_registry_config(extra_credentials, signers))
 
 
 class NotifyPilotHarness:
     def __init__(self, *, n_evaluators: int = 3, threshold: int = 3,
                  upstream=None, env: Optional[Dict[str, str]] = None,
-                 extra_credentials=()) -> None:
+                 extra_credentials=(), signers=()) -> None:
         self._extra_credentials = tuple(extra_credentials)
+        self._signers = tuple(signers)
         reset_receipts()
         self.profiles = ProfileRegistry.default_pilot()
 
@@ -127,7 +133,7 @@ class NotifyPilotHarness:
         # 4b. F1: the same hash-only registry as a FILE, for an evaluator
         # quorum (MCC_AGENT_CREDENTIALS_CONFIG) that must authenticate agents.
         rf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-        json.dump(_agent_registry_config(self._extra_credentials), rf)
+        json.dump(_agent_registry_config(self._extra_credentials, self._signers), rf)
         rf.close()
         self.agent_registry_path = rf.name
 
@@ -144,7 +150,7 @@ class NotifyPilotHarness:
 
     def _build_app(self) -> FastAPI:
         app = FastAPI()
-        registry = _agent_registry(self._extra_credentials)
+        registry = _agent_registry(self._extra_credentials, self._signers)
 
         def require_api_key(x_api_key: str = Header(...)) -> str:
             # The shared tenant key, or any registered agent credential of

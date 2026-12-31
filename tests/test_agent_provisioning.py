@@ -21,6 +21,7 @@ import os
 import stat
 
 import pytest
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from gateway.agent_identity import AgentCredentialRegistry
 from gateway.agent_provisioning import (
@@ -112,6 +113,92 @@ def test_cli_never_prints_a_raw_key(tmp_path, capsys):
         key = load_agent_credential(os.path.join(d, CREDENTIAL_FILE_NAME)).api_key
         assert key not in out.out and key not in out.err
     assert main(argv + ["--agent", f"agent/a={tmp_path}/other"]) == 1     # duplicate principal -> refused
+
+
+# ---------------------------------------------------------------- signing agents
+
+def _credential(directory):
+    with open(os.path.join(directory, CREDENTIAL_FILE_NAME)) as f:
+        return json.load(f)
+
+
+def _pem_body(credential):
+    return credential["signing_key"].splitlines()[1]
+
+
+def test_signed_agents_get_a_key_pair_and_the_registry_only_its_public_half(tmp_path, capsys):
+    reg, agents = _setup(tmp_path)
+    argv = ["--registry", reg, "--tenant-id", "t1", "--signed"]
+    for p, d in agents:
+        argv += ["--agent", f"{p}={d}"]
+    assert main(argv) == 0
+    output, text = capsys.readouterr(), open(reg).read()
+    registry = AgentCredentialRegistry.from_file(reg)
+    assert registry.has_signing_credentials() and registry.active_bearer_credentials() == []
+    for p, d in agents:
+        cred = _credential(d)
+        assert set(cred) == {"tenant_id", "principal_id", "credential_id", "signing_key"}
+        assert stat.S_IMODE(os.stat(os.path.join(d, CREDENTIAL_FILE_NAME)).st_mode) == 0o400
+        assert registry.resolve_credential_id(cred["credential_id"]).agent.principal_id == p
+        private = load_pem_private_key(cred["signing_key"].encode(), password=None)
+        registry.public_key(cred["credential_id"]).verify(private.sign(b"x"), b"x")    # the same pair
+        for other in (text, output.out, output.err, json.dumps([_credential(q) for _, q in agents if q != d])):
+            assert _pem_body(cred) not in other
+
+
+def test_signed_agents_are_reused_and_rotated_one_at_a_time(tmp_path):
+    reg, agents = _setup(tmp_path)
+    kwargs = dict(registry_path=reg, tenant_id="t1", agents=agents, signed=True)
+    provision(**kwargs)
+    first = [_credential(d) for _, d in agents]
+    provision(**kwargs)
+    assert [_credential(d) for _, d in agents] == first
+    provision(**kwargs, rotate=frozenset({"agent/a"}))
+    after = [_credential(d) for _, d in agents]
+    assert after[1] == first[1]
+    assert _pem_body(after[0]) != _pem_body(first[0])
+    # A revocation of the old credential must not also hit the new one.
+    assert after[0]["credential_id"] != first[0]["credential_id"]
+    assert AgentCredentialRegistry.from_file(reg).public_key(first[0]["credential_id"]) is None
+
+
+def test_moving_to_signatures_retires_the_bearer_key_and_there_is_no_silent_way_back(tmp_path):
+    reg, agents = _setup(tmp_path)
+    kwargs = dict(registry_path=reg, tenant_id="t1", agents=agents)
+    provision(**kwargs)
+    bearer = _credential(agents[0][1])["api_key"]
+    provision(**kwargs, signed=True)
+    signing = [_credential(d) for _, d in agents]
+    assert all("api_key" not in c for c in signing)
+    assert AgentCredentialRegistry.from_file(reg).resolve(bearer, tenant_id="t1").agent is None
+    for rotate in (frozenset(), frozenset({"agent/a"})):
+        with pytest.raises(ValueError, match="refusing to go back to a bearer key"):
+            provision(**kwargs, rotate=rotate)
+    assert [_credential(d) for _, d in agents] == signing
+
+
+@pytest.mark.parametrize("change", [
+    {"principal_id": "agent/b"}, {"signing_key": "not a key"}, {"api_key": "k"}, {"credential_id": ""},
+], ids=lambda c: next(iter(c)))
+def test_an_unusable_signing_credential_is_not_reused(tmp_path, change):
+    reg, agents = _setup(tmp_path, ("agent/a",))
+    kwargs = dict(registry_path=reg, tenant_id="t1", agents=agents, signed=True)
+    provision(**kwargs)
+    path = os.path.join(agents[0][1], CREDENTIAL_FILE_NAME)
+    doc = {**_credential(agents[0][1]), **change}
+    os.unlink(path)
+    with open(path, "w") as f:
+        json.dump(doc, f)
+    with pytest.raises(ValueError):
+        provision(**kwargs)
+
+
+def test_a_bearer_agent_does_not_load_a_signing_credential(tmp_path):
+    reg, agents = _setup(tmp_path, ("agent/a",))
+    provision(registry_path=reg, tenant_id="t1", agents=agents, signed=True)
+    with pytest.raises(AgentCredentialFileError, match="no bearer key") as exc:
+        load_agent_credential(os.path.join(agents[0][1], CREDENTIAL_FILE_NAME))
+    assert _pem_body(_credential(agents[0][1])) not in str(exc.value)
 
 
 # ------------------------------------------------------------- agent-side loader

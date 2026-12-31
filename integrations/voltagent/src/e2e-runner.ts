@@ -171,6 +171,7 @@ async function main(): Promise<number> {
     gatewayUrl: cfg.gatewayUrl,
     quorumUrl: cfg.quorumUrl,
     apiKey: cfg.apiKey,
+    signing: cfg.signing,
   });
 
   console.log("=".repeat(70));

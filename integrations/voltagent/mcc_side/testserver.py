@@ -27,8 +27,9 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -70,26 +71,40 @@ OPERATOR_KEY = os.environ.get("MCC_GATEWAY_OPERATOR_API_KEY", "op-key")
 TENANT_ID = "pilot"
 AGENT_PRINCIPALS = ("agent/notify-bot", "agent/unknown", "agent/axflow-clinic")
 
+# The same principals can also sign their requests, with the credential files
+# the provisioner writes in the Docker pilots, one directory per agent
+# (credentialFile() in tests/_config.ts).
+AGENT_DIR = Path(os.environ.get("MCC_TEST_AGENT_DIR") or tempfile.mkdtemp(prefix="voltagent-agents-"))
+GATEWAY_AUDIENCE, QUORUM_AUDIENCE = "test-gateway", "test-quorum"
+
 
 def agent_key(principal_id: str) -> str:
     return f"{API_KEY}::agent::{principal_id}"
 
 
-def _agent_registry():
-    from gateway.agent_identity import AgentCredentialRegistry, hash_agent_key
-    return AgentCredentialRegistry.from_config({"agents": [
+def _write_registry(path: Path) -> str:
+    from gateway.agent_identity import hash_agent_key
+    from gateway.agent_provisioning import provision
+    provision(registry_path=str(path), tenant_id=TENANT_ID, signed=True, agents=[
+        (p, str(AGENT_DIR / p.split("/")[1])) for p in AGENT_PRINCIPALS])
+    config = json.loads(path.read_text())
+    config["agents"] += [
         {"credential_id": f"cred-{p}", "tenant_id": TENANT_ID, "principal_id": p,
          "key_sha256": hash_agent_key(agent_key(p)), "status": "active"}
-        for p in AGENT_PRINCIPALS]})
+        for p in AGENT_PRINCIPALS]
+    path.unlink()                                        # the provisioner made it read-only
+    path.write_text(json.dumps(config))
+    return str(path)
 
 
-def _build_gateway_app(gw: "gwmod.Gateway", service, audit_path: str) -> FastAPI:
+def _build_gateway_app(gw: "gwmod.Gateway", service, registry) -> FastAPI:
+    from mcc_core.agent_signature import resolve_caller
     app = FastAPI(title="MCC Gateway (voltagent test)")
-    registry = _agent_registry()
 
-    def require_api_key(x_api_key: str = Header(...)) -> str:
+    def require_api_key(request: Request, x_api_key: Optional[str] = Header(default=None)) -> str:
         # The shared tenant key, or any registered agent credential of this tenant.
-        if x_api_key != API_KEY and registry.resolve(x_api_key, tenant_id=TENANT_ID).agent is None:
+        if x_api_key != API_KEY and resolve_caller(
+                registry, request.scope, x_api_key, tenant_id=TENANT_ID).agent is None:
             raise HTTPException(status_code=401, detail="INVALID_API_KEY")
         return "agent"
 
@@ -146,22 +161,20 @@ def main() -> int:
         engine=gw.engine, signing_key=gw.signing_key, audit=gw.audit,
         policy_hash=gw.policy_hash, token_audience=gwmod.settings.token_audience,
         env=env, upstream=receipt_verifying_upstream(notify_base))
-    gateway_app = _build_gateway_app(gw, service, str(gw.audit.path))
+    from gateway.agent_identity import AgentCredentialRegistry
+    creds_path = _write_registry(workdir / "agent_credentials.json")
+    os.environ["MCC_AGENT_SIGNATURE_AUDIENCE"] = GATEWAY_AUDIENCE
+    gateway_app = _build_gateway_app(gw, service, AgentCredentialRegistry.from_file(creds_path))
 
     # 3. Independent evaluator quorum (holds the private keys).
     # F1: the quorum votes only for an individually authenticated agent, so it
-    # reads the SAME hash-only credential registry as the gateway.
-    creds_path = workdir / "agent_credentials.json"
-    from gateway.agent_identity import hash_agent_key
-    creds_path.write_text(json.dumps({"agents": [
-        {"credential_id": f"cred-{p}", "tenant_id": TENANT_ID, "principal_id": p,
-         "key_sha256": hash_agent_key(agent_key(p)), "status": "active"}
-        for p in AGENT_PRINCIPALS]}))
+    # reads the SAME credential registry as the gateway.
     q_settings = QuorumSettings({
         "MCC_QUORUM_GATEWAY_URL": f"http://127.0.0.1:{gw_port}",
         "MCC_GATEWAY_API_KEY": API_KEY,
         "MCC_GATEWAY_TENANT_ID": TENANT_ID,
-        "MCC_AGENT_CREDENTIALS_CONFIG": str(creds_path)})
+        "MCC_AGENT_SIGNATURE_AUDIENCE": QUORUM_AUDIENCE,
+        "MCC_AGENT_CREDENTIALS_CONFIG": creds_path})
     quorum_app = build_quorum_app(load_evaluator_keys(str(keys_dir)), q_settings)
 
     servers = [
