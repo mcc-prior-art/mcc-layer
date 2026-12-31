@@ -265,7 +265,7 @@ def test_backend_unavailable_blocks_execution():
     # coordinator's consume against the down backend must fail closed.
     from mcc_core import issue_mandate
     mandate = issue_mandate(approver, issuer="mcc/approvals", subject="agent/x",
-                            action_scope=["generic_op"], resource_scope=["res-1"],
+                            action_scope=["generic_op"], policy_hash=POLICY, resource_scope=["res-1"],
                             constraints={}, not_before=1, not_after=4_000_000_000,
                             mandate_id="apr-req-x",
                             extra={"approval_id": "req-x", "action_hash": "h",

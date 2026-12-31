@@ -390,8 +390,9 @@ def test_mandate_verify_reports_malformed_approval_binding():
 @pytest.mark.parametrize("route", ROUTES)
 def test_expired_approval_blocked(route):
     gw = Gateway()
-    rid, mandate = gw.approved(ttl_seconds=1)
-    time.sleep(1.3)
+    # Whole seconds: with 1, a request just before a tick expires before approval.
+    rid, mandate = gw.approved(ttl_seconds=3)
+    time.sleep(3.3)
     out = run_route(gw, route, rid, mandate)
     assert out["status"] == "BLOCKED" and "EXPIRED" in out["reason"], out
     assert gw.calls == []
@@ -521,14 +522,17 @@ def test_legitimate_approval_without_transaction_id():
 def test_standing_mandate_unaffected():
     """Backward compatibility: an ordinary (non-approval) mandate keeps its
     standing-grant semantics on /mandates/execute -- reusable for distinct
-    operations, CONSTRAIN still clamps."""
+    operations up to its bound in total, CONSTRAIN still clamps."""
     gw = Gateway()
     m = gw.standing_mandate()
     a = gw.mandate_execute(m, idem="s-1")
-    b = gw.mandate_execute(m, idem="s-2", context=payment(amount=7500.0))
+    again = gw.mandate_execute(m, idem="s-2", transaction_id="tx-standing-2")
+    b = gw.mandate_execute(gw.standing_mandate(), idem="s-3", transaction_id="tx-standing-3",
+                           context=payment(amount=7500.0))
+    assert again["status"] == "EXECUTED", again
     assert a["status"] == "EXECUTED" and a["decision"] == "ALLOW", a
     assert b["status"] == "EXECUTED" and b["decision"] == "CONSTRAIN", b
-    assert [p["amount"] for _, p in gw.calls] == [100.0, 5000.0]
+    assert [p["amount"] for _, p in gw.calls] == [100.0, 100.0, 5000.0]
 
 
 def test_standing_mandate_on_approval_route_rejected():

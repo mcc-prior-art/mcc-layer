@@ -96,6 +96,9 @@ def _rewrite_record_and_recompute_forward(audit_path: str, tamper_index: int, mu
     with open(audit_path, "w", encoding="utf-8") as fh:
         for entry in entries:
             fh.write(json.dumps(entry, sort_keys=True) + "\n")
+    # This attacker owns the whole volume, including the recorded head that
+    # would otherwise give the rewrite away (tests/test_audit_head.py).
+    os.remove(audit_path + ".head")
 
 
 def _make_generator(audit_path, checkpoint_key, store, **kwargs):
@@ -472,8 +475,8 @@ def _reset_gateway_audit(gw):
     Path(audit_path).parent.mkdir(parents=True, exist_ok=True)
     if Path(audit_path).exists():
         Path(audit_path).unlink()
-    if Path(audit_path + ".lock").exists():
-        Path(audit_path + ".lock").unlink()
+    for sidecar in (".lock", ".head"):
+        Path(audit_path + sidecar).unlink(missing_ok=True)
     return audit_path
 
 

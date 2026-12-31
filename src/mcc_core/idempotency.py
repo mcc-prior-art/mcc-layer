@@ -304,8 +304,19 @@ class InMemoryIdempotencyRegistry:
     key ``"c"``.
     """
 
+    #: A new instance knows nothing about earlier dispatches. The coordinator
+    #: restores them from the audit chain before it admits anything.
+    volatile = True
+
     def __init__(self) -> None:
         self._store: Dict[Tuple[str, str], Tuple[str, Optional[float]]] = {}
+
+    def restore(self, key: str, *, tenant_id: str, binding: str, executed: bool) -> None:
+        """Re-establish a dispatch known from the audit chain. Never downgrades
+        or replaces a record that is already here."""
+        state = IdempotencyState.EXECUTED if executed else IdempotencyState.UNKNOWN
+        self._store.setdefault(
+            (tenant_id, key), (_encode(state, uuid.uuid4().hex, binding), None))
 
     def _live(self, scoped_key: Tuple[str, str], now: float) -> Optional[str]:
         entry = self._store.get(scoped_key)

@@ -14,6 +14,7 @@ os.environ.setdefault(
     os.path.join(tempfile.mkdtemp(prefix="mcc-test-"), "audit.jsonl"),
 )
 os.environ.setdefault("MCC_USE_OPA", "false")
+os.environ.setdefault("MCC_ALLOW_EPHEMERAL_SIGNING_KEY", "true")
 
 # Keep the gateway's audit log off the prior-art chain as well.
 os.environ.setdefault(

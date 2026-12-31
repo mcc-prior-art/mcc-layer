@@ -41,6 +41,13 @@ jobs:
       - name: Run tests
         run: pytest tests/ -v
 
+      # Part of this job so that the required check covers it. Every case
+      # asserts the secure property; --check also fails on a missing case.
+      - name: Attack corpus (175 cases, none may get through)
+        run: |
+          pytest redteam/ -q
+          python redteam/make_results.py --check
+
   normative-v1-conformance:
     # MCC Normative v1.0 — Implementation Conformance Baseline. Recomputes the
     # requirement inventory directly from specs/MCC-{CP,EB,CM,TC}-001.md (never

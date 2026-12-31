@@ -295,12 +295,13 @@ def _sinks(base):
     from gateway.governance_api import _httpx_upstream
     from pilot.outbound_executor import OutboundHTTPExecutor
     from pilot_notify.governed_upstream import receipt_verifying_upstream
-    ex = OutboundHTTPExecutor(base)
+    from tests._egress_auth import signed
+    # A genuine signature over the unsafe name: the name check itself must refuse.
+    ex = signed(OutboundHTTPExecutor(base))
     return {
         "governance_api._httpx_upstream": _httpx_upstream(base),
         "pilot_notify.receipt_verifying_upstream": receipt_verifying_upstream(base),
-        "pilot.OutboundHTTPExecutor": lambda a, p: ex.execute(
-            a, p, authorization={"decision": "ALLOW", "action": a, "subject": "s"}),
+        "pilot.OutboundHTTPExecutor": ex.execute,
     }
 
 
@@ -326,9 +327,10 @@ def test_outbound_executor_no_longer_strips_a_leading_slash(rx):
     """Pre-R4, '/pay_now' was silently rewritten to 'pay_now' (sanitizing the
     signed action into a different string). It is now refused."""
     from pilot.outbound_executor import OutboundHTTPExecutor
-    ex = OutboundHTTPExecutor(rx.base)
+    from tests._egress_auth import signed
+    ex = signed(OutboundHTTPExecutor(rx.base))
     with pytest.raises(ActionNameError):
-        asyncio.run(ex.execute("/pay_now", {}, authorization={"decision": "ALLOW", "action": "/pay_now"}))
+        asyncio.run(ex.execute("/pay_now", {}))
     assert rx.requests == [] and ex.count() == 0
 
 

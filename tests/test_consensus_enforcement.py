@@ -49,7 +49,7 @@ def build(tmp_path, *, threshold=3, require_consensus=True):
                          nonce_registry=InMemoryNonceRegistry(), policy_hash=POLICY_HASH)
     audit = AuditLog(str(tmp_path / "audit.jsonl"))
     coord = EnforcementCoordinator(
-        gate=gate, idempotency=InMemoryIdempotencyRegistry(),
+        allow_caller_time=True, gate=gate, idempotency=InMemoryIdempotencyRegistry(),
         velocity=InMemoryVelocityRegistry(), audit=audit,
         profiles=ProfileRegistry.default_pilot(),
         consensus_verifier=verifier, require_consensus=require_consensus,

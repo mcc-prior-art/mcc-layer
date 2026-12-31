@@ -68,7 +68,7 @@ def test_mandate_verifier_returns_its_own_exp_on_success():
     now = 1_000_000
     mandate = issue_mandate(
         key, issuer="axlogiq/pilot", subject="agent/ops",
-        action_scope=[ACTION], resource_scope=[RESOURCE], constraints={},
+        action_scope=[ACTION], policy_hash=POLICY_HASH, resource_scope=[RESOURCE], constraints={},
         not_before=now - 10, not_after=now + 123, issued_at=now - 10,
     )
     verifier = MandateVerifier(trusted_keys={key.kid: key.public_key()})
@@ -84,7 +84,7 @@ def test_mandate_verifier_exp_is_none_on_failure():
     now = 1_000_000
     mandate = issue_mandate(
         rogue, issuer="axlogiq/pilot", subject="agent/ops",  # signed by an UNTRUSTED key
-        action_scope=[ACTION], resource_scope=[RESOURCE], constraints={},
+        action_scope=[ACTION], policy_hash=POLICY_HASH, resource_scope=[RESOURCE], constraints={},
         not_before=now - 10, not_after=now + 123, issued_at=now - 10,
     )
     verifier = MandateVerifier(trusted_keys={key.kid: key.public_key()})
@@ -105,7 +105,7 @@ def test_mandate_authority_propagates_mandate_exp_for_allow():
     now = 2_000_000
     mandate = issue_mandate(
         key, issuer="axlogiq/pilot", subject="agent/ops",
-        action_scope=[ACTION], resource_scope=[RESOURCE], constraints={},
+        action_scope=[ACTION], policy_hash=POLICY_HASH, resource_scope=[RESOURCE], constraints={},
         not_before=now - 10, not_after=now + 10, issued_at=now - 10,
     )
     authority = MandateAuthority(MandateVerifier(trusted_keys={key.kid: key.public_key()}))
@@ -122,7 +122,7 @@ def test_mandate_authority_propagates_mandate_exp_for_constrain():
     now = 3_000_000
     mandate = issue_mandate(
         key, issuer="axlogiq/pilot", subject="agent/ops",
-        action_scope=[ACTION], resource_scope=[RESOURCE],
+        action_scope=[ACTION], policy_hash=POLICY_HASH, resource_scope=[RESOURCE],
         constraints={"max_value": 5}, not_before=now - 10, not_after=now + 10,
         issued_at=now - 10,
     )
@@ -140,7 +140,7 @@ def test_mandate_authority_deny_carries_no_mandate_exp():
     now = 4_000_000
     expired_mandate = issue_mandate(
         key, issuer="axlogiq/pilot", subject="agent/ops",
-        action_scope=[ACTION], resource_scope=[RESOURCE], constraints={},
+        action_scope=[ACTION], policy_hash=POLICY_HASH, resource_scope=[RESOURCE], constraints={},
         not_before=now - 100, not_after=now - 1, issued_at=now - 100,
     )
     authority = MandateAuthority(MandateVerifier(trusted_keys={key.kid: key.public_key()}))
@@ -261,7 +261,7 @@ def test_execute_with_mandate_clamps_token_exp_to_near_expiring_mandate():
     mandate_remaining_seconds = 10
     mandate = issue_mandate(
         mandate_key, issuer="axlogiq/pilot", subject="agent/ops",
-        action_scope=[ACTION], resource_scope=[RESOURCE], constraints={},
+        action_scope=[ACTION], policy_hash=POLICY_HASH, resource_scope=[RESOURCE], constraints={},
         not_before=now - 100, not_after=now + mandate_remaining_seconds, issued_at=now - 100,
         tenant_id="tenant-round6",  # V05: the tenant it executes in (strict tenant mode)
     )
@@ -333,7 +333,7 @@ def test_execute_with_approval_clamps_token_exp_to_the_approval_mandate():
     request_id = run(approvals.request(
         actor="agent/ops", action=ACTION, resource=RESOURCE,
         payload_hash=None, ttl_seconds=approval_ttl_seconds, tenant_id="tenant-round6",
-        payload={"value": 1},
+        payload={"value": 1}, policy_hash=POLICY_HASH,
     ))
     mandate = run(approvals.approve(request_id))
     assert mandate is not None

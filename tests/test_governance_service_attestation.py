@@ -195,7 +195,7 @@ def _mandate(mandate_key: SigningKey, *, constraints=None):
     now = _now()
     return issue_mandate(
         mandate_key, issuer="axlogiq/pilot", subject="agent/payments-bot",
-        action_scope=[ACTION], resource_scope=[RESOURCE],
+        action_scope=[ACTION], policy_hash=POLICY_HASH, resource_scope=[RESOURCE],
         constraints=constraints or {}, not_before=now - 10, not_after=now + 3600,
         issued_at=now,
         tenant_id="tenant-gsa-1",  # V05: strict tenant mode
@@ -355,7 +355,7 @@ def test_24_unrelated_action_unaffected_by_attestation_requirement():
     now = _now()
     mandate = issue_mandate(
         mandate_key, issuer="axlogiq/pilot", subject="agent/payments-bot",
-        action_scope=["check_balance"], resource_scope=[RESOURCE], constraints={},
+        action_scope=["check_balance"], policy_hash=POLICY_HASH, resource_scope=[RESOURCE], constraints={},
         not_before=now - 10, not_after=now + 3600, issued_at=now,
         tenant_id="tenant-gsa-1",  # V05: strict tenant mode
     )
@@ -651,7 +651,7 @@ def test_action_with_no_requirement_issues_a_token_with_no_evidence_digest():
     now = _now()
     mandate = issue_mandate(
         mandate_key, issuer="axlogiq/pilot", subject="agent/payments-bot",
-        action_scope=["check_balance"], resource_scope=[RESOURCE], constraints={},
+        action_scope=["check_balance"], policy_hash=POLICY_HASH, resource_scope=[RESOURCE], constraints={},
         not_before=now - 10, not_after=now + 3600, issued_at=now,
         tenant_id="tenant-gsa-1",  # V05: strict tenant mode
     )

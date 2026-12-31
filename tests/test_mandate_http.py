@@ -82,7 +82,7 @@ def build(upstream_ok=True):
 
 def mandate(issuer_key, **over):
     kw = dict(issuer="axlogiq", subject="agent/x", action_scope=["generic_op"],
-              resource_scope=["res-1"], constraints={}, not_before=PAST,
+              policy_hash=POLICY, resource_scope=["res-1"], constraints={}, not_before=PAST,
               not_after=FUTURE, revocation_required=False,
               tenant_id="pilot")  # V05: the mount's (default) tenant, strict tenant mode
     kw.update(over)

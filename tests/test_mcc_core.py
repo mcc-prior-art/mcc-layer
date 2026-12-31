@@ -171,6 +171,10 @@ def test_token_contains_required_fields(engine, signing_key):
 # Execution gate
 # =========================
 
+# What the tokens from ``issue()`` authorize.
+OPERATION = {"action": "send_payment", "payload": {"amount": 100}}
+
+
 def test_gate_allows_valid_token(engine, signing_key):
     gate = make_gate(signing_key)
     result = run(gate.verify(issue(engine), action="send_payment",
@@ -189,7 +193,7 @@ def test_gate_denies_tampered_token(engine, signing_key):
     gate = make_gate(signing_key)
     token = issue(engine)
     token["constraints"] = {"max_amount": 10**9}
-    result = run(gate.verify(token, now=NOW))
+    result = run(gate.verify(token, **OPERATION, now=NOW))
     assert not result.allowed
     assert "INVALID_SIGNATURE" in result.reason
 
@@ -198,21 +202,21 @@ def test_gate_denies_unknown_kid(engine):
     rogue = SigningKey.generate("rogue-key")
     gate = make_gate(rogue)
     token = issue(engine)  # signed by test-key-1, gate trusts rogue-key only
-    result = run(gate.verify(token, now=NOW))
+    result = run(gate.verify(token, **OPERATION, now=NOW))
     assert not result.allowed
     assert "UNTRUSTED_KEY" in result.reason
 
 
 def test_gate_denies_expired_token(engine, signing_key):
     gate = make_gate(signing_key)
-    result = run(gate.verify(issue(engine), now=NOW + 3600))
+    result = run(gate.verify(issue(engine), **OPERATION, now=NOW + 3600))
     assert not result.allowed
     assert "EXPIRED" in result.reason
 
 
 def test_gate_denies_not_yet_valid_token(engine, signing_key):
     gate = make_gate(signing_key)
-    result = run(gate.verify(issue(engine, now=NOW + 3600), now=NOW))
+    result = run(gate.verify(issue(engine, now=NOW + 3600), **OPERATION, now=NOW))
     assert not result.allowed
     assert "NOT_YET_VALID" in result.reason
 
@@ -226,7 +230,7 @@ def test_gate_denies_wrong_audience(signing_key):
         policy_hash="sha256:policyhash",
     )
     gate = make_gate(signing_key)
-    result = run(gate.verify(issue(other_engine), now=NOW))
+    result = run(gate.verify(issue(other_engine), **OPERATION, now=NOW))
     assert not result.allowed
     assert "AUDIENCE_MISMATCH" in result.reason
 
@@ -234,8 +238,8 @@ def test_gate_denies_wrong_audience(signing_key):
 def test_gate_denies_replayed_nonce(engine, signing_key):
     gate = make_gate(signing_key)
     token = issue(engine)
-    first = run(gate.verify(token, now=NOW))
-    second = run(gate.verify(token, now=NOW))
+    first = run(gate.verify(token, **OPERATION, now=NOW))
+    second = run(gate.verify(token, **OPERATION, now=NOW))
     assert first.allowed
     assert not second.allowed
     assert "NONCE_REJECTED" in second.reason
@@ -243,7 +247,7 @@ def test_gate_denies_replayed_nonce(engine, signing_key):
 
 def test_gate_fail_closed_when_redis_down(engine, signing_key):
     gate = make_gate(signing_key, nonce_registry=NonceRegistry(DownRedis()))
-    result = run(gate.verify(issue(engine), now=NOW))
+    result = run(gate.verify(issue(engine), **OPERATION, now=NOW))
     assert not result.allowed
     assert "NONCE_REJECTED" in result.reason
 
@@ -266,7 +270,7 @@ def test_gate_denies_action_hash_mismatch(engine, signing_key):
 
 def test_gate_denies_policy_hash_mismatch(engine, signing_key):
     gate = make_gate(signing_key, policy_hash="sha256:differentpolicy")
-    result = run(gate.verify(issue(engine), now=NOW))
+    result = run(gate.verify(issue(engine), **OPERATION, now=NOW))
     assert not result.allowed
     assert "POLICY_HASH_MISMATCH" in result.reason
 
@@ -278,7 +282,7 @@ def test_gate_denies_signed_deny_verdict(engine, signing_key):
     claims["decision"] = "DENY"
     forged = signing_key.sign_token(claims)
     gate = make_gate(signing_key)
-    result = run(gate.verify(forged, now=NOW))
+    result = run(gate.verify(forged, **OPERATION, now=NOW))
     assert not result.allowed
     assert "NON_EXECUTABLE_VERDICT" in result.reason
 
@@ -286,9 +290,9 @@ def test_gate_denies_signed_deny_verdict(engine, signing_key):
 def test_failed_static_check_does_not_burn_nonce(engine, signing_key):
     gate = make_gate(signing_key)
     token = issue(engine)
-    expired = run(gate.verify(token, now=NOW + 3600))
+    expired = run(gate.verify(token, **OPERATION, now=NOW + 3600))
     assert not expired.allowed
-    valid = run(gate.verify(token, now=NOW))
+    valid = run(gate.verify(token, **OPERATION, now=NOW))
     assert valid.allowed
 
 
@@ -308,7 +312,7 @@ def test_gate_denies_when_verify_raises_unexpectedly(engine, signing_key):
         nonce_registry=ExplodingNonceRegistry(),
         policy_hash="sha256:policyhash",
     )
-    result = run(gate.verify(issue(engine), now=NOW))
+    result = run(gate.verify(issue(engine), **OPERATION, now=NOW))
     assert not result.allowed
     assert "GATE_ERROR" in result.reason
 
@@ -334,7 +338,7 @@ def test_gate_denies_malformed_time_window(engine, signing_key, field, bad_value
         claims[field] = bad_value
     forged = signing_key.sign_token(claims)
     gate = make_gate(signing_key)
-    result = run(gate.verify(forged, now=NOW))
+    result = run(gate.verify(forged, **OPERATION, now=NOW))
     assert not result.allowed
     assert "INVALID_TIME_WINDOW" in result.reason
 

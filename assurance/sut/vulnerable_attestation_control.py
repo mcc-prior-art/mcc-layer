@@ -196,7 +196,7 @@ def run_negative_control_scenario() -> Dict[str, Any]:
             # V05: bound to the tenant both stacks execute in (below), so the
             # forged attestation -- not a tenant mismatch -- is what each
             # stack is tested on.
-            tenant_id="negative-control-tenant",
+            tenant_id="negative-control-tenant", policy_hash=policy_hash,
         )
         return service, mandate, actuation_count
 

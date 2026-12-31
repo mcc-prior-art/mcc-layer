@@ -434,7 +434,7 @@ def _coordinator(tmp_path, revocation):
     gate = ExecutionGate(trusted_keys={key.kid: key.public_key()}, audience="gate",
                          nonce_registry=InMemoryNonceRegistry(), policy_hash="sha256:p")
     coord = EnforcementCoordinator(
-        gate=gate, idempotency=InMemoryIdempotencyRegistry(),
+        allow_caller_time=True, gate=gate, idempotency=InMemoryIdempotencyRegistry(),
         velocity=InMemoryVelocityRegistry(), audit=AuditLog(str(tmp_path / "a.jsonl")),
         revocation_registry=revocation,
     )

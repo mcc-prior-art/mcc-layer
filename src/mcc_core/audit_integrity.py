@@ -228,6 +228,11 @@ class IntegrityStatus:
     # physical log can never silently override an older result that
     # belongs to the log this key actually represents.
     physical_identity: Optional[str] = None
+    # Where the log ended in the last HEALTHY pass (``<end offset>:<hash>``).
+    # Every later pass requires that record, so removing or rewriting anything
+    # verified before is detected even if the log is consistent in itself.
+    # A failed pass never replaces it.
+    head: Optional[str] = None
 
 
 class IntegrityConfigError(Exception):
@@ -287,6 +292,7 @@ class InMemoryIntegrityStateRegistry:
     async def set_if_newer(
         self, *, generation: int, state: "IntegrityState", reason: str, verified_at: int,
         log_identity: Optional[str] = None, physical_identity: Optional[str] = None,
+        head: Optional[str] = None,
     ) -> bool:
         with self._lock:
             established_phys = (
@@ -331,6 +337,7 @@ class InMemoryIntegrityStateRegistry:
                 physical_identity=(
                     physical_identity if physical_identity is not None else prior_phys
                 ),
+                head=head or (self._status.head if self._status is not None else None),
             )
             return True
 
@@ -413,6 +420,9 @@ end
 if ARGV[6] ~= '' then
     redis.call('HSET', KEYS[1], 'physical_identity', ARGV[6])
 end
+if ARGV[7] ~= '' then
+    redis.call('HSET', KEYS[1], 'head', ARGV[7])
+end
 return 1
 """
 
@@ -476,6 +486,7 @@ class RedisIntegrityStateRegistry:
     async def set_if_newer(
         self, *, generation: int, state: "IntegrityState", reason: str, verified_at: int,
         log_identity: Optional[str] = None, physical_identity: Optional[str] = None,
+        head: Optional[str] = None,
     ) -> bool:
         state_value = state.value if isinstance(state, IntegrityState) else str(state)
         try:
@@ -484,6 +495,7 @@ class RedisIntegrityStateRegistry:
                     _SET_IF_NEWER_LUA, 2, self._key, self._conflict_key,
                     str(int(generation)), state_value, str(int(verified_at)),
                     (reason or "")[:2000], (log_identity or ""), (physical_identity or ""),
+                    (head or ""),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -515,6 +527,7 @@ class RedisIntegrityStateRegistry:
                 generation=int(raw["generation"]),
                 log_identity=raw.get("log_identity") or None,
                 physical_identity=raw.get("physical_identity") or None,
+                head=raw.get("head") or None,
             )
         except (KeyError, ValueError) as exc:
             raise IntegrityBackendUnavailable(
@@ -764,6 +777,7 @@ class AuditIntegrityMonitor:
         reason: str
         observed_identity: Optional[str] = None
         observed_physical_identity: Optional[str] = None
+        observed_head: Optional[str] = None
         path = self._audit.path
         if not os.path.exists(path) or os.path.getsize(path) == 0:
             # This check happens outside AuditLog's own lock -- a tiny,
@@ -792,7 +806,13 @@ class AuditIntegrityMonitor:
                 )
         else:
             try:
-                ok = await asyncio.to_thread(self._audit.verify_chain_safe)
+                previous = await self._registry.get()
+            except IntegrityBackendUnavailable:
+                return IntegrityState.UNHEALTHY
+            try:
+                ok, observed_head = await asyncio.to_thread(
+                    self._audit.verified_head_safe,
+                    previous.head if previous is not None else None)
             except Exception as exc:  # noqa: BLE001 - AuditLockError or any I/O failure
                 ok = False
                 reason = f"VERIFICATION_ERROR: {type(exc).__name__}: {exc}"
@@ -839,6 +859,7 @@ class AuditIntegrityMonitor:
             applied = await self._registry.set_if_newer(
                 generation=generation, state=state, reason=reason, verified_at=now,
                 log_identity=observed_identity, physical_identity=observed_physical_identity,
+                head=observed_head,
             )
         except IntegrityBackendUnavailable:
             # The scan itself may have succeeded, but the result could not

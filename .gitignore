@@ -6,6 +6,9 @@ __pycache__/
 # created next to whatever audit log path is in use (e.g. audit.jsonl.lock).
 # Runtime lock state only -- never meaningful to commit.
 *.jsonl.lock
+# What the log last ended with; see AuditLog.verify_chain.
+*.jsonl.head
+redteam/attacks/.results.json
 
 # Test / tooling caches
 .pytest_cache/

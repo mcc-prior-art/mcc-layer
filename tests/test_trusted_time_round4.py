@@ -432,7 +432,7 @@ def test_pre_execution_control_untrusted_clock_blocks_full_execution_with_zero_a
         real_now = int(time.time())
         mandate = issue_mandate(
             mandate_key, issuer="axlogiq/pilot", subject="agent/payments-bot",
-            action_scope=[action], resource_scope=[resource], constraints={},
+            action_scope=[action], policy_hash=POLICY_HASH, resource_scope=[resource], constraints={},
             not_before=real_now - 10, not_after=real_now + 3600, issued_at=real_now,
         )
 

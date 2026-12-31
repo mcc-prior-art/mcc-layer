@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from mcc_core.signing import canonical_bytes, sha256_hex
+
 PILOT_POLICY: Dict[str, Any] = {
     # ---- Who holds what authority -------------------------------------
     "mandates": {
@@ -139,3 +141,9 @@ PILOT_VELOCITY: Dict[str, Any] = {
          "max_new_destinations": 2, "aggregate_by": ["actor"], "on_exceed": "ESCALATE"},
     ],
 }
+
+
+def pilot_policy_hash() -> str:
+    """The policy version this gateway enforces. Every mandate must name it
+    (``policy_hash``); a running gateway reports the same value on ``/health``."""
+    return sha256_hex(canonical_bytes(PILOT_POLICY))

@@ -98,7 +98,7 @@ async def main() -> int:
 
     # --- cross-instance revocation ---
     m = issue_mandate(DK, issuer="mcc/issuers", subject="agent/x", action_scope=["generic_op"],
-                      resource_scope=["res-1"], constraints={}, not_before=1, not_after=FUTURE,
+                      policy_hash=POLICY, resource_scope=["res-1"], constraints={}, not_before=1, not_after=FUTURE,
                       revocation_required=True, mandate_id=f"mdt-{run_id}",
                       tenant_id="redis-smoke-tenant")  # V05: strict tenant mode
     ok = await a.execute_with_mandate(mandate=m, actor="agent/x", action="generic_op",

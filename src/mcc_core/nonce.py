@@ -107,17 +107,22 @@ class RedisNonceRegistry:
             max_ttl_seconds=max_ttl_seconds,
         )
 
-    def _bounded_ttl(self, ttl_seconds: int) -> int:
+    def _bounded_ttl(self, ttl_seconds: int) -> Optional[int]:
+        """The record's TTL, or None when the caller needs a longer one than
+        this registry keeps. Shortening it instead would free the nonce while
+        its token is still valid."""
         try:
             ttl = int(ttl_seconds)
         except (TypeError, ValueError):
-            return self._min_ttl_seconds
-        return max(self._min_ttl_seconds, min(self._max_ttl_seconds, ttl))
+            return None
+        return None if ttl > self._max_ttl_seconds else max(self._min_ttl_seconds, ttl)
 
     async def consume(self, nonce: str, ttl_seconds: int = 300) -> bool:
         if not nonce or not isinstance(nonce, str):
             return False
         ttl = self._bounded_ttl(ttl_seconds)
+        if ttl is None:
+            return False
         try:
             stored = await asyncio.wait_for(
                 self._redis.set(self._namespace + nonce, "1", nx=True, ex=ttl),

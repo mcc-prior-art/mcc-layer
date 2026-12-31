@@ -189,9 +189,8 @@ def test_expired_challenge_denies(tmp_path, monkeypatch):
 
 def test_expired_token_denies(tmp_path, monkeypatch):
     # The token is issued and verified within one /evaluate call, so it can only
-    # be expired by verifying it past its window. Drive the wired coordinator/gate
-    # at a time past the token's expiry: the ExecutionGate rejects it -> no
-    # actuation (DENY). Token TTL=1 so iat+100 is well past exp.
+    # be expired by issuing it in the past: the wired coordinator/gate judges it
+    # by its own clock and rejects it -> no actuation (DENY).
     from mcc_core import ActuationStatus
 
     mcc, evals = _activate(tmp_path, monkeypatch, token_ttl=1)
@@ -200,7 +199,7 @@ def test_expired_token_denies(tmp_path, monkeypatch):
     token = mcc.governance.engine.issue_token(
         verdict="ALLOW", subject=ch.actor, action=ch.action, payload={"amount": 100},
         nonce=ch.nonce, actor_id=ch.actor, resource_id=ch.resource,
-        auth_claims={"challenge_id": ch.challenge_id})
+        auth_claims={"challenge_id": ch.challenge_id}, now=int(time.time()) - 100)
 
     async def grant():
         return "x"
@@ -208,9 +207,9 @@ def test_expired_token_denies(tmp_path, monkeypatch):
     res = run(mcc.governance.coordinator.enforce(
         token=token, action=ch.action, payload={"amount": 100}, executor=grant,
         request_binding={"actor_id": ch.actor, "resource_id": ch.resource},
-        consensus_votes=votes, now=int(token["iat"]) + 100))
+        consensus_votes=votes))
     assert res.status != ActuationStatus.EXECUTED
-    assert "exp" in res.reason.lower() or "gate" in res.reason.lower() or "fail" in res.reason.lower()
+    assert "TOKEN_EXPIRED" in res.reason
 
 
 # ---- Base mode (no trust set) must not regress ----

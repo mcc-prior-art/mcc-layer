@@ -59,8 +59,8 @@ class ExecutionGate:
         self.nonce_registry = nonce_registry
         self.policy_hash = policy_hash
         # The nonce record's TTL is derived per-token from the token's validity
-        # window; ``nonce_ttl_seconds`` is the upper bound on that derived value
-        # (it must be >= the token TTL so the nonce always outlives the token).
+        # window. ``nonce_ttl_seconds`` caps only the clock-skew margin added on
+        # top: it can never make the record expire before the token does.
         self.max_nonce_ttl_seconds = nonce_ttl_seconds
         self.min_nonce_ttl_seconds = min_nonce_ttl_seconds
         self.nonce_clock_skew_seconds = nonce_clock_skew_seconds
@@ -80,11 +80,14 @@ class ExecutionGate:
 
         The nonce must outlive the token: if its record expired while the token
         were still valid, the same token could be replayed into the freed slot.
-        So TTL = remaining token validity + a clock-skew margin, clamped to
-        ``[min_nonce_ttl_seconds, max_nonce_ttl_seconds]``.
+        So TTL = remaining token validity + a clock-skew margin. The configured
+        maximum may trim the margin, never the remaining validity.
         """
-        remaining = int(exp) - int(now) + self.nonce_clock_skew_seconds
-        return max(self.min_nonce_ttl_seconds, min(self.max_nonce_ttl_seconds, remaining))
+        remaining = int(exp) - int(now)
+        ttl = min(self.max_nonce_ttl_seconds, remaining + self.nonce_clock_skew_seconds)
+        # +1: a registry clock that ticks just before the gate's must not free
+        # the record in the token's last second.
+        return max(self.min_nonce_ttl_seconds, remaining + 1, ttl)
 
     async def verify(
         self,
@@ -153,6 +156,12 @@ class ExecutionGate:
 
         if payload is not None and token.get("payload_hash") != hash_payload(payload):
             return GateResult(False, "PAYLOAD_HASH_MISMATCH: payload differs from authorized one")
+
+        # A caller that does not say what it is about to execute gets no
+        # authorization: the token would otherwise be verified for "something".
+        if action is None or payload is None:
+            return GateResult(
+                False, "OPERATION_REQUIRED: gate needs the action and payload being executed")
 
         # Generic operation binding: the executor's view of the operation
         # (actor, resource, transaction, idempotency key, or any signed claim)

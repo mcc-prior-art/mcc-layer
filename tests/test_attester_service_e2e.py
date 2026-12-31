@@ -176,7 +176,7 @@ def _mandate(mandate_key: SigningKey, *, constraints=None):
     now = _now()
     return issue_mandate(
         mandate_key, issuer="axlogiq/pilot", subject="agent/payments-bot",
-        action_scope=[ACTION], resource_scope=[RESOURCE],
+        action_scope=[ACTION], policy_hash=POLICY_HASH, resource_scope=[RESOURCE],
         constraints=constraints or {}, not_before=now - 10, not_after=now + 3600,
         issued_at=now,
         tenant_id="tenant-attester-e2e",  # V05: strict tenant mode

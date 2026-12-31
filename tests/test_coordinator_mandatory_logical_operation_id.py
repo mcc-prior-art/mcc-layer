@@ -52,7 +52,7 @@ def build(tmp_path):
     audit = AuditLog(str(tmp_path / "audit.jsonl"))
     idempotency = InMemoryIdempotencyRegistry()
     coord = EnforcementCoordinator(
-        gate=gate, idempotency=idempotency, velocity=InMemoryVelocityRegistry(),
+        allow_caller_time=True, gate=gate, idempotency=idempotency, velocity=InMemoryVelocityRegistry(),
         audit=audit, profiles=ProfileRegistry.default_pilot(),
     )
     return engine, coord, idempotency

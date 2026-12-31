@@ -6,8 +6,9 @@ after the ``ExecutionGate`` verifies the signed token, consensus/challenge/appro
 predicates hold, idempotency/velocity are reserved, and the pre-actuation audit
 record is written. It:
 
-* refuses any call lacking the verified decision token for this exact action
-  (``UnauthorizedExecution``) — no agent→network shortcut;
+* verifies the signed decision token itself (trusted key, audience, policy, time
+  window, exact action and payload, single use in this process) and refuses
+  every other call (``UnauthorizedExecution``) — no agent→network shortcut;
 * enforces HTTPS-only in production (HTTP only when explicitly enabled for tests);
 * reconstructs the *exact* authorized request from the canonical action;
 * re-validates the destination (SSRF), resolves + pins to a validated IP,
@@ -22,6 +23,7 @@ record is written. It:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import ssl
 from dataclasses import dataclass, field
@@ -29,6 +31,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 import httpx
+
+from mcc_core.execution_authorization import UnauthorizedExecution, VerifiesAuthorization
 
 from .canonical_action import ACTION_TYPE, HOP_BY_HOP, reconstruct_request
 from .credentials import (
@@ -52,15 +56,10 @@ from .secure_transport import (
 )
 from .ssrf import DestinationPolicy, Resolver, SSRFError, validate_destination
 
-EXECUTABLE = ("ALLOW", "CONSTRAIN")
 _REDIRECT_CODES = (301, 302, 303, 307, 308)
 
 # Response headers we will not relay back to the caller.
 _SENSITIVE_RESPONSE_HEADERS = frozenset({"set-cookie", "set-cookie2"} | HOP_BY_HOP)
-
-
-class UnauthorizedExecution(Exception):
-    """Raised when the executor is invoked without a verified MCC authorization."""
 
 
 class SchemeError(SSRFError):
@@ -86,7 +85,7 @@ class EgressCall:
 
 
 @dataclass
-class HTTPEgressExecutor:
+class HTTPEgressExecutor(VerifiesAuthorization):
     policy: DestinationPolicy = field(default_factory=DestinationPolicy)
     connect_timeout: float = 2.0
     read_timeout: float = 5.0
@@ -141,9 +140,9 @@ class HTTPEgressExecutor:
         authorization: Optional[Dict[str, Any]] = None,
         correlation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        if not self._is_authorized(authorization, action):
-            raise UnauthorizedExecution(
-                "egress executor invoked without a verified MCC decision token; refused")
+        # Work on a private copy: what was verified is what is sent.
+        authorized_payload = copy.deepcopy(authorized_payload)
+        await self._require_authorization(authorization, action=action, payload=authorized_payload)
 
         method, url, headers, body = reconstruct_request(authorized_payload)
         send_headers = {k: v for k, v in headers.items() if k.lower() not in HOP_BY_HOP}
@@ -459,16 +458,6 @@ class HTTPEgressExecutor:
             self.audit.append(entry)
         except Exception:  # noqa: BLE001 — best-effort post-actuation metadata
             pass
-
-    @staticmethod
-    def _is_authorized(token: Any, action: str) -> bool:
-        if not isinstance(token, dict):
-            return False
-        if token.get("decision") not in EXECUTABLE:
-            return False
-        if token.get("action") != action:
-            return False
-        return True
 
 
 def _g(token: Any, key: str) -> Optional[Any]:

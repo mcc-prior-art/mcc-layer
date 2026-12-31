@@ -169,7 +169,7 @@ def test_full_robotics_execution_through_coordinator(tmp_path):
     authority = _authority(key)
     engine, gate = _engine_gate()
     coord = EnforcementCoordinator(
-        gate=gate, idempotency=InMemoryIdempotencyRegistry(),
+        allow_caller_time=True, gate=gate, idempotency=InMemoryIdempotencyRegistry(),
         velocity=InMemoryVelocityRegistry(), audit=AuditLog(str(tmp_path / "a.jsonl")),
         profiles=ProfileRegistry.default_pilot(),
         velocity_limits_for=lambda a: [

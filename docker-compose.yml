@@ -26,6 +26,9 @@ services:
       MCC_OPA_TIMEOUT_SECONDS: "1.5"
       MCC_REDIS_URL: "redis://redis:6379"
       MCC_API_KEY: "demo-key"
+      # Local development only. For anything else mount a key and set
+      # MCC_SIGNING_KEY_PATH instead (RUNTIME_DEPLOYMENT.md).
+      MCC_ALLOW_EPHEMERAL_SIGNING_KEY: "true"
       # F1b: per-principal identity (SHA-256 hashes only). The shared
       # MCC_API_KEY obtains NO decision in strict mode; each agent presents
       # its own key and its session_id must name that principal

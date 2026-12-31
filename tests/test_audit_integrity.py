@@ -107,18 +107,18 @@ def test_unhealthy_after_genuine_corruption(tmp_path, corruption):
 
 
 def _slow_verify_harness(log, monkeypatch):
-    """Shared fixture logic: monkeypatch AuditLog.verify_chain_safe to block
+    """Shared fixture logic: monkeypatch AuditLog.verified_head_safe to block
     on ``release`` so a test can observe current_state() mid-pass."""
     release = threading.Event()
     entered = threading.Event()
-    real = AuditLog.verify_chain_safe
+    real = AuditLog.verified_head_safe
 
-    def slow_verify(self):
+    def slow_verify(self, anchor=None):
         entered.set()
         release.wait(timeout=5)
-        return real(self)
+        return real(self, anchor)
 
-    monkeypatch.setattr(AuditLog, "verify_chain_safe", slow_verify)
+    monkeypatch.setattr(AuditLog, "verified_head_safe", slow_verify)
     return release, entered
 
 
@@ -320,6 +320,7 @@ def test_recovery_from_unhealthy_requires_an_explicit_new_pass(tmp_path):
     # Operator action: restore a genuinely intact file, then an explicit
     # new pass is required to move back to HEALTHY.
     Path(log.path).write_text("", encoding="utf-8")
+    Path(log.path + ".head").unlink()
     fresh = AuditLog(log.path)
     fresh.append({"i": 0})
     mon2 = AuditIntegrityMonitor(fresh, InMemoryIntegrityStateRegistry())
@@ -527,7 +528,7 @@ class _FakeRedis:
         # mirrored here faithfully, including the atomic SET-if-not-exists
         # on the identity-veto branch.
         assert script is not None and numkeys == 2
-        generation, state, verified_at, reason, log_identity, physical_identity = argv
+        generation, state, verified_at, reason, log_identity, physical_identity, head = argv
         cur = self.store.get(key)
         established_phys = cur.get("physical_identity") if isinstance(cur, dict) else None
         # Mirrors _SET_IF_NEWER_LUA: the identity veto is checked FIRST,
@@ -551,6 +552,7 @@ class _FakeRedis:
             "last_verified_at": verified_at, "reason": reason,
             "log_identity": log_identity if log_identity else (prior or ""),
             "physical_identity": physical_identity if physical_identity else (prior_phys or ""),
+            "head": head or (cur.get("head", "") if isinstance(cur, dict) else ""),
         }
         return 1
 
@@ -732,6 +734,7 @@ def test_append_never_calls_verify_chain_or_verify_chain_safe(tmp_path, monkeypa
 
     monkeypatch.setattr(AuditLog, "verify_chain", staticmethod(_boom))
     monkeypatch.setattr(AuditLog, "verify_chain_safe", _boom)
+    monkeypatch.setattr(AuditLog, "verified_head_safe", _boom)
     # Second hardening round: the new physical-identity signal must only
     # ever be computed from the verification path (audit_integrity.py),
     # never from append()'s own hot path, exactly like the pre-existing
@@ -744,7 +747,7 @@ def test_append_never_calls_verify_chain_or_verify_chain_safe(tmp_path, monkeypa
 
 def test_periodic_verification_runs_off_the_hot_path_and_uses_a_worker_thread(tmp_path, monkeypatch):
     """verify_once() must not block the event loop: the blocking
-    AuditLog.verify_chain_safe() call happens on a worker thread
+    AuditLog.verified_head_safe() call happens on a worker thread
     (asyncio.to_thread), never directly on the loop's own thread."""
     log = _audit(tmp_path)
     log.append({"i": 0})
@@ -753,13 +756,13 @@ def test_periodic_verification_runs_off_the_hot_path_and_uses_a_worker_thread(tm
     loop_thread = threading.current_thread()
     seen_thread = {}
 
-    real = AuditLog.verify_chain_safe
+    real = AuditLog.verified_head_safe
 
-    def capture(self):
+    def capture(self, anchor=None):
         seen_thread["thread"] = threading.current_thread()
-        return real(self)
+        return real(self, anchor)
 
-    monkeypatch.setattr(AuditLog, "verify_chain_safe", capture)
+    monkeypatch.setattr(AuditLog, "verified_head_safe", capture)
     assert run(mon.verify_once()) == IntegrityState.HEALTHY
     assert seen_thread["thread"] is not loop_thread
 

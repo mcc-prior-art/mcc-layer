@@ -387,6 +387,10 @@ authorized actions and never the original over-cap body.
 - **All decisions come from the existing MCC runtime** (`GovernedMCCClient`); the
   proxy decides nothing and has no parallel engine, second coordinator, or
   demo-only verifier.
+- **The executor checks the token itself**: signature against the trusted keys it
+  was given once at startup, audience, policy, validity, and the exact action and
+  payload it is about to send, once per process. An executor without keys refuses
+  everything. It does not rely on its caller having asked the gate.
 - **Any modified action requires a new hash and fresh authorization** before
   execution; the original action is never mutated-and-forwarded.
 - **Docker Compose demonstrates the boundary**; production enforcement also

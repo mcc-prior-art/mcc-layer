@@ -16,9 +16,10 @@ listed below resolves to denial, never to silent permission.
 
 ## Ed25519 signing key (required for production)
 
-Without `MCC_SIGNING_KEY_PATH` the runtime generates an **ephemeral dev key**
-on startup and logs a warning. Tokens signed by an ephemeral key become
-unverifiable after every restart. This is acceptable for demos only.
+`main.py` does not start without `MCC_SIGNING_KEY_PATH`. For local development
+`MCC_ALLOW_EPHEMERAL_SIGNING_KEY=true` generates a key at startup instead;
+tokens signed with it become unverifiable after every restart. `docker-compose.yml`
+sets it. An enforcement deployment refuses to start on such a key.
 
 Generate a persistent key:
 
@@ -51,13 +52,15 @@ absent from a gate's trust set is effectively revoked (UNTRUSTED_KEY → deny).
 
 | Variable | Default | Notes |
 |---|---|---|
-| `MCC_SIGNING_KEY_PATH` | *(empty)* | PEM path; empty = ephemeral dev key + warning |
+| `MCC_SIGNING_KEY_PATH` | *(empty)* | PEM path; empty refuses startup |
+| `MCC_ALLOW_EPHEMERAL_SIGNING_KEY` | `false` | development only: generate a key at startup when no path is set |
 | `MCC_SIGNING_KEY_ID` | `mcc-core-dev-key-1` | kid embedded in every token |
 | `MCC_TOKEN_ISSUER` | `mcc/core` | `iss` claim |
 | `MCC_TOKEN_AUDIENCE` | `execution-gate-1` | `aud` claim; gates must be configured with the same value |
 | `MCC_TOKEN_TTL_SECONDS` | `60` | token lifetime; also bounds the idempotency cache |
 | `MCC_AUDIT_LOG_PATH` | `audit.jsonl` | **set this outside the repo in production** so runtime entries do not mix with the prior-art genesis chain |
 | `MCC_POLICY_BUNDLE_PATH` | `policies/mcc.rego` | hashed into every token |
+| `MCC_POLICY_EXPECTED_HASH` | *(empty)* | `sha256:…` of the approved policy file (`/health` reports it as `policy_hash`); another file refuses startup. Required in enforcement. It covers the file `main.py` reads: OPA loads its own copy, so deploy both from the same source |
 | `MCC_POLICY_ID` | `mcc.rego/v1` | `policy_id` claim |
 | `MCC_USE_OPA` | `true` | `false` switches to the non-production local fallback |
 | `MCC_OPA_URL` | `http://opa:8181` | |
@@ -120,6 +123,7 @@ TTL.
 | OPA unreachable / invalid response | decision = DENY |
 | Policy bundle missing or unreadable | decisions still computed, but **no tokens issued** → no execution |
 | Audit log write fails | decision downgraded to DENY |
+| Audit log truncated, rewritten or replaced (it no longer holds the record named in `<log>.head`) | writes are refused, so nothing is authorized; keep both files together when moving a log |
 | `main.py`: an `idempotency_key` reused for a different action, resource or args while its cached answer is live | DENY (`IDEMPOTENCY_KEY_CONFLICT`), no token, audited; the original answer stays cached |
 | Token issuance fails | decision downgraded to DENY (downgrade is audited) |
 | Redis unavailable / timeout / indeterminate reply at the gate | nonce state unknown → token rejected (never a fallback to in-memory) |
@@ -151,7 +155,7 @@ With `MCC_DEPLOYMENT_MODE=enforcement` each service refuses to start when:
 | gateway, egress proxy | a set operator key that fails the same check or equals the agent key |
 | gateway | `MCC_GATEWAY_MODE` other than `inline`; no `MCC_APPROVER_SIGNING_KEY_PATH`; `MCC_REQUIRE_AUDIT_INTEGRITY` switched off; an audit log that is tampered with, missing or empty (see below) |
 | every service that reads them | `MCC_AGENT_IDENTITY_MODE=legacy-shared-key`; `MCC_MANDATE_TENANT_MODE=legacy-unscoped` |
-| `main.py` | `MCC_USE_OPA=false`; consensus configured with a `MCC_GOVERNANCE_BACKEND` other than `redis` |
+| `main.py` | no `MCC_POLICY_EXPECTED_HASH`; `MCC_USE_OPA=false`; consensus configured with a `MCC_GOVERNANCE_BACKEND` other than `redis` |
 | egress proxy | plain HTTP allowed, or `MCC_EGRESS_ALLOW_LOOPBACK` on; `MCC_EGRESS_ALLOWED_PATHS` or `MCC_EGRESS_ALLOWED_BODY_FIELDS` not set; `MCC_EGRESS_MAX_REFUSALS=0` |
 | gateway, egress proxy | `MCC_APPROVAL_MAX_REQUESTS=0` |
 

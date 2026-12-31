@@ -466,6 +466,29 @@ behavior as correct — that assertion is now wrong under this round's
 stricter, correct semantics, and was updated (with its reasoning stated
 explicitly in the test's own docstring) to expect both workers blocked.
 
+## Removed and rewritten records
+
+A hash chain stays consistent when its newest records are cut off, or when an
+attacker rewrites it from the start. Two references catch this:
+
+| Reference | Where | Detects | Does not detect |
+|---|---|---|---|
+| `<log>.head`: end offset and hash of the last record, updated by every `append()` | next to the log | any truncation or rewrite; also blocks the next `append()` | an attacker who can also rewrite or delete the head file |
+| the head of the last `HEALTHY` pass | integrity registry (Redis) | the same, even without the head file; stays `UNHEALTHY` until an operator resets it | records written since the last pass (default interval 60 s) |
+
+Signed checkpoints outside the deployment (`docs/AUDIT_CHECKPOINT_ANCHORING.md`)
+cover an attacker who also controls Redis. With
+`MCC_AUDIT_INTEGRITY_BACKEND=memory` the second reference is lost on restart.
+
+`AuditLog.verify_chain(path)` checks the first reference, so `/verify` and the
+export report it. A log without a head file (written before this version, or
+an exported copy) is checked for consistency only; the first `append()` creates
+the file.
+
+**Moving or restoring a log:** keep `<log>` and `<log>.head` together. After
+restoring an older log on purpose, delete the head file and reset the integrity
+key as described under *Disaster recovery*; otherwise the log is refused.
+
 ## Known limitations
 
 * **Detection latency is bounded, not instantaneous** — see "The one

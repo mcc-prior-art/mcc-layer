@@ -180,13 +180,19 @@ def test_concurrent_consumption_permits_exactly_one_winner():
 # TTL bounds + derivation
 # =========================
 
-def test_ttl_is_clamped_to_safe_bounds():
+def test_ttl_is_raised_to_the_floor_and_refused_above_the_ceiling():
     rec = RecordingRedis()
     reg = RedisNonceRegistry(rec, min_ttl_seconds=5, max_ttl_seconds=100)
     run(reg.consume("a", ttl_seconds=1))
     assert rec.last_ex == 5  # clamped up to the floor
-    run(reg.consume("b", ttl_seconds=99999))
-    assert rec.last_ex == 100  # clamped down to the ceiling
+    rec.last_ex = None
+    assert run(reg.consume("b", ttl_seconds=100)) and rec.last_ex == 100
+    # Above the ceiling the claim is refused. It used to be shortened to the
+    # ceiling, which freed the nonce while its token was still valid.
+    rec.last_ex = None
+    assert run(reg.consume("c", ttl_seconds=101)) is False
+    assert run(reg.consume("d", ttl_seconds="soon")) is False
+    assert rec.last_ex is None
 
 
 def test_gate_derives_nonce_ttl_from_token_window():

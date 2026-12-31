@@ -15,14 +15,15 @@ the *authorized* body (the clamped one for CONSTRAIN), never the original.
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 import httpx
 
+from mcc_core.execution_authorization import UnauthorizedExecution, VerifiesAuthorization
 
-class UnauthorizedExecution(Exception):
-    """Raised when the executor is invoked without a verified MCC authorization."""
+__all__ = ["OutboundCall", "OutboundHTTPExecutor", "UnauthorizedExecution"]
 
 
 @dataclass
@@ -36,10 +37,8 @@ class OutboundCall:
     transaction_id: Optional[str]
 
 
-class OutboundHTTPExecutor:
+class OutboundHTTPExecutor(VerifiesAuthorization):
     """Performs a governed outbound HTTP POST to ``{base_url}/{action}``."""
-
-    EXECUTABLE = ("ALLOW", "CONSTRAIN")
 
     def __init__(self, base_url: str, *, timeout: float = 5.0,
                  identity_header: str = "X-MCC-Identity") -> None:
@@ -67,12 +66,10 @@ class OutboundHTTPExecutor:
         authorization: Optional[Dict[str, Any]] = None,
         correlation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """The ONLY entrypoint. Refuses any call without a verified decision token
-        (verdict ALLOW/CONSTRAIN, bound to this action). Then performs the real
-        outbound request with the *authorized* body."""
-        if not self._is_authorized(authorization, action):
-            raise UnauthorizedExecution(
-                "outbound executor invoked without a verified MCC decision token; refused")
+        """The ONLY entrypoint. Verifies the signed decision token for exactly this
+        action and body, then performs the real outbound request with that body."""
+        authorized_payload = copy.deepcopy(authorized_payload)
+        await self._require_authorization(authorization, action=action, payload=authorized_payload)
         from mcc_core.action_name import action_endpoint_url
 
         # R4: the action is one validated path segment. ActionNameError is
@@ -98,16 +95,3 @@ class OutboundHTTPExecutor:
             body = resp.text
         return {"executed": True, "action": action,
                 "upstream_status": resp.status_code, "upstream_body": body}
-
-    @staticmethod
-    def _is_authorized(token: Any, action: str) -> bool:
-        # The gate has already verified signature/nonce/audience/expiry/payload-hash
-        # before the coordinator calls us; this is the executor's own defence
-        # against a direct, ungoverned call.
-        if not isinstance(token, dict):
-            return False
-        if token.get("decision") not in OutboundHTTPExecutor.EXECUTABLE:
-            return False
-        if token.get("action") != action:
-            return False
-        return True

@@ -102,7 +102,8 @@ def _run(servers: DemoServers) -> int:
     mandate = issue_mandate(
         ISSUER, issuer="axlogiq-demo", subject=AGENT, action_scope=["send_payment"],
         resource_scope=[BENEFICIARY], constraints={"max_amount": 5000},
-        not_before=NOT_BEFORE, not_after=NOT_AFTER, tenant_id="pilot")
+        not_before=NOT_BEFORE, not_after=NOT_AFTER, tenant_id="pilot",
+        policy_hash=gw.gateway.policy_hash)
 
     def pay(idem: str, amount: int) -> dict:
         r = httpx.post(

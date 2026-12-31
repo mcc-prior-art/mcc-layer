@@ -63,6 +63,7 @@ from mcc_core import (
     VelocityLimit,
     hash_payload,
 )
+from mcc_core.execution_authorization import ExecutionAuthorizationVerifier
 
 from .agent import ProposedAction
 from .mock_executor import MockExecutor
@@ -164,6 +165,13 @@ class GovernedMCCClient:
         self.gate = ExecutionGate(
             trusted_keys={signing_key.kid: signing_key.public_key()}, audience=audience,
             nonce_registry=nonce_registry or InMemoryNonceRegistry(), policy_hash=policy_hash)
+        # The executor verifies the signed token itself, against the same trust
+        # as the gate. Demo doubles without a real side effect may not support it.
+        bind = getattr(executor, "bind_authorization", None)
+        if bind is not None:
+            bind(ExecutionAuthorizationVerifier(
+                trusted_keys=self.gate.trusted_keys, audience=audience, policy_hash=policy_hash,
+                time_source=self.gate.time_source))
         self._velocity_limits = list(velocity_limits or [])
         velocity_registry = velocity_registry or InMemoryVelocityRegistry()
         self.approvals = ApprovalService(

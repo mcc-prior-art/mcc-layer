@@ -98,7 +98,7 @@ def _e2e(tmp_path, approval_registry=None):
     gate = ExecutionGate(trusted_keys={dk.kid: dk.public_key()}, audience="gate",
                          nonce_registry=InMemoryNonceRegistry(), policy_hash=POLICY_HASH)
     coord = EnforcementCoordinator(
-        gate=gate, idempotency=InMemoryIdempotencyRegistry(),
+        allow_caller_time=True, gate=gate, idempotency=InMemoryIdempotencyRegistry(),
         velocity=InMemoryVelocityRegistry(), audit=AuditLog(str(tmp_path / "a.jsonl")),
         approvals=svc,
     )
