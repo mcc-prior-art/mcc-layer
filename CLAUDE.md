@@ -491,6 +491,7 @@ mcc-layer/
     ├── test_infra_profile.py  ← infrastructure profile: canonical payload, substitution denied, constraint convention, full E2E, core-stays-agnostic
     ├── test_robotics_profile.py ← robotics profile (2nd non-payment domain): zone/force constraints, restricted-zone DENY, full E2E, core-stays-agnostic
     ├── test_trust.py          ← multi-issuer trust set: resolution, rotation, disable/revoke/expiry, malformed config, pilot fail-closed startup
+    ├── test_gateway_refusal_audit.py ← every gateway execution refusal made before the coordinator (scope, copied/expired/other-tenant mandate, constraint, profile, consensus) is one execution_refused record: ids, reason code and context hash, no raw values; identity refusals are not recorded; unwritable log never changes the refusal
     ├── test_mandate_http.py   ← mandate HTTP: verify/execute/revoke, strict schemas, operator boundary, no-bypass (upstream unreached when blocked)
     ├── test_approval_http.py  ← approval HTTP: ESCALATE scenarios (approve/deny/single-use/substitution/policy-drift/expiry/concurrency/backend-down)
     ├── test_approval_request_limit.py ← approval requests per agent and window: gateway HTTP + egress proxy; 429 and no record at the limit, also concurrently; other agents/tenants and existing approvals unaffected; one audit record per window; registry down → 503; env parsing, enforcement refuses 0

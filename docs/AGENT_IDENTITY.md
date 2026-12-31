@@ -194,8 +194,9 @@ mandatory CI job `agent-credential-isolation`):
   canaries.
 - **Impersonation.** B, using its own key and A's copied mandate, is refused on
   both execute routes and on `POST /approvals`. Spoofed headers and body
-  fields gain nothing. Rejected requests leave no audit record and no receipt,
-  and do not consume the approval.
+  fields gain nothing. Rejected requests leave no receipt and do not consume
+  the approval. Attempts in A's name leave no audit record; attempts in B's own
+  name with A's mandate leave an `execution_refused` record naming B.
 - **Positive controls.** A then executes using the idempotency key B tried, the
   approval is single-use, B executes its own operation, and the audit chain
   verifies.
