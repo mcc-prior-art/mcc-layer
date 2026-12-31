@@ -51,13 +51,8 @@ with open(_registry, "w", encoding="utf-8") as _f:
         for i, (p, k) in enumerate(sorted(AGENT_KEYS.items()))]}, _f)
 os.environ.setdefault("MCC_AGENT_CREDENTIALS_CONFIG", _registry)
 
-from examples._demo_server import DemoServer  # noqa: E402
+from examples._demo_server import DemoServer, free_port as _free_port  # noqa: E402
 import pilot_api.app as pilot_app  # noqa: E402
-
-
-def _free_port() -> int:
-    import socket
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 
 def main() -> int:

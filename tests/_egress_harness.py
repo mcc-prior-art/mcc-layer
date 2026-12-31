@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import tempfile
 import threading
 import time
@@ -25,6 +24,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
+from examples._demo_server import free_port as _free_port
 from mcc_core import SigningKey, issue_vote
 
 from egress_proxy.app import build_app
@@ -33,14 +33,6 @@ from egress_proxy.config import EgressSettings
 from egress_proxy.runtime import _policy_hash
 
 FAR_FUTURE = 4_000_000_000
-
-
-def _free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
 
 
 # F1b: principals with a registered per-agent credential in the harness.

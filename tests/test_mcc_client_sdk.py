@@ -43,7 +43,7 @@ from mcc_client import (  # noqa: E402
 )
 from mcc_client.transport import CORRELATION_HEADER  # noqa: E402
 
-from examples._demo_server import DemoServer  # noqa: E402
+from examples._demo_server import DemoServer, free_port  # noqa: E402
 from tests._agent_credentials import module_key  # noqa: E402
 
 
@@ -85,8 +85,7 @@ def _evaluate(client, **over):
 @pytest.fixture(scope="module")
 def gateway_url():
     import gateway.app as gw
-    import socket
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    port = free_port()
     server = DemoServer(gw.app, port)
     server.start()
     try:

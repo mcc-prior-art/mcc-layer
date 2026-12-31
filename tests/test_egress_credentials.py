@@ -21,15 +21,12 @@ from egress_proxy.executor import HTTPEgressExecutor
 from egress_proxy.ssrf import DestinationPolicy
 from tests._tls_harness import host_resolver
 
+from examples._demo_server import free_port as _free_port
+
 HOST = "egress.test"
 SECRET = "Bearer super-secret-token-123"
 AUTH = {"decision": "ALLOW", "action": "http.request", "actor_id": "agent/egress"}
 run = asyncio.run
-
-
-def _free_port():
-    import socket
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 
 def _echo_server():
