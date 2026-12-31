@@ -23,8 +23,11 @@ def verifier(eng):
 
 class _Signed:
     def __init__(self, executor):
-        self._executor, self._engine = executor, engine()
+        vars(self).update(_executor=executor, _engine=engine())
         executor.bind_authorization(verifier(self._engine))
+
+    def __setattr__(self, name, value):
+        setattr(self._executor, name, value)    # e.g. ``ex.audit = log``
 
     def __getattr__(self, name):
         return getattr(self._executor, name)
