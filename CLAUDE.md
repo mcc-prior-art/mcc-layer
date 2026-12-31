@@ -375,6 +375,7 @@ mcc-layer/
 │   ├── governance_http_demo.py ← live E2E HTTP: mandate execute/revoke + ESCALATE approve→single-use over the real gateway
 │   ├── pilot_reference_integration.py ← reference: agent outbound HTTP via real runtime; ALLOW/DENY/ESCALATE/CONSTRAIN-re-consensus; no bypass
 │   ├── enforced_egress_agent.py ← reference: outbound HTTP only via the egress proxy; four outcomes + replay/tamper/no-bypass over HTTP
+│   ├── ticket_to_gate.py      ← offline demo: two duplicate remediation tickets → one review proposal → the remediation_pilot issuer/gate lab → one in-memory change (docs/TICKET_TO_GATE.md)
 │   ├── reference_governed_agent/ ← framework-neutral reference governed agent (SDK-only; no framework, no direct execution route)
 │   └── adapter_sdk/           ← PR #50 Adapter SDK examples: minimal_adapter.py (runnable full lifecycle: declare→translate→pipeline→decision→native→validate→evidence; no exec/creds/side-effects) + reference_http_adapter.py (the ONE migrated adapter — framework-neutral HTTP on the SDK, preserves GenericHttpAdapter behaviour)
 │       ├── agent.py            ← ReferenceGovernedAgent: propose→evaluate→(approve)→governed execute→verify (mcc_client only)

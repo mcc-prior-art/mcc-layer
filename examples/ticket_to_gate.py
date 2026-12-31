@@ -7,7 +7,8 @@ import tempfile
 from pathlib import Path
 
 from examples import remediation_pilot as pilot
-from integrations.armadin_red.adapter import import_tickets, prepare
+from integrations.armadin_red.adapter import PRINCIPAL, import_tickets, prepare
+from mcc_core.agent_identity import AgentCredentialRegistry
 from mcc_core.profiles import ProfileRegistry
 from mcc_proposal import (
     InMemoryProposalRegistry, InProcessProposalBackend, MCCProposalService,
@@ -26,7 +27,7 @@ def checked_report(request, receipt):
     if receipt != {"logical_operation_id": request["logical_operation_id"],
                    "proposal_binding": binding, "status": "PROPOSED"}:
         raise ValueError("Unexpected proposal receipt")
-    if (request["actor"] != "agent/remediation-import"
+    if (request["actor"] != PRINCIPAL
             or request["action"] != "review_remediation"
             or payload != {"finding_id": pilot.REPORT["finding"], "recommendation": pilot.ACTION}
             or request["resource"] != pilot.REPORT["asset"]):
@@ -41,7 +42,7 @@ def run(directory, raw):
     credential = secrets.token_hex(32)
     backend = InProcessProposalBackend(
         service=MCCProposalService(proposals=InMemoryProposalRegistry()),
-        tenants={credential: "lab"},
+        agent_credentials=AgentCredentialRegistry.from_key_map({credential: ("lab", PRINCIPAL)}),
     )
     receipt, = asyncio.run(import_tickets(raw, mapping, backend=backend, credential=credential))
     report = checked_report(request, receipt)
