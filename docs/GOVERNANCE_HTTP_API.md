@@ -237,6 +237,9 @@ in the response: it can quote request values, and the chain cannot be erased.
 The response's `audit_ref` is the hash of the record. Refusals by the
 coordinator have their own records.
 
+A copied mandate presented by another agent under its own name is recorded, so
+an auditor can see who tried to use it.
+
 Not recorded: a wrong or missing credential, and a caller that is not the agent
 it names. If the record cannot be written, the request stays refused and
 `audit_ref` is empty.
