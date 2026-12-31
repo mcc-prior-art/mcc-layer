@@ -1187,7 +1187,7 @@ Run the API server locally:
 
 ```bash
 pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000
+MCC_ALLOW_EPHEMERAL_SIGNING_KEY=true uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
 Run with OPA and Redis through Docker Compose:
