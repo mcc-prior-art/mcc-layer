@@ -127,6 +127,7 @@ or private key material. The chain remains verifiable (`AuditLog.verify_chain`).
 | `TLS_MIN_VERSION` | `1.2` | `1.2` or `1.3` |
 | `MAX_REDIRECTS` | `0` | redirects disabled; >0 follows with per-hop validation |
 | `ALLOWED_HOSTS` | *(empty = deny all)* | destination allow-list |
+| `ALLOWED_QUERY_PARAMS` | *(empty = none allowed)* | query parameter names a request may carry; exact and case-sensitive |
 | `ALLOW_LOOPBACK` / `ALLOW_PRIVATE` / `ALLOW_LINK_LOCAL` | `false` | re-admit non-public classes (dev/containers) |
 
 ## Known limitations
