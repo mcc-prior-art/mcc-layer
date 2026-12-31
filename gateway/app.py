@@ -696,12 +696,11 @@ async def ready(response: Response) -> Dict[str, Any]:
     # /ready. ``audit_integrity_state`` is reported whenever the monitor
     # is configured at all; it is only in the REQUIRED set (and so able to
     # flip readiness) when MCC_REQUIRE_AUDIT_INTEGRITY is set.
-    audit_integrity_required = env.get("MCC_REQUIRE_AUDIT_INTEGRITY", "").strip().lower() in (
-        "1", "true", "yes", "on")
+    from .governance_api import audit_integrity_required
     if governance.integrity_monitor is not None:
         state = await governance.integrity_monitor.current_state()
         checks["audit_integrity_state"] = str(getattr(state, "value", state))
-        if audit_integrity_required:
+        if audit_integrity_required(env):
             checks["audit_integrity"] = checks["audit_integrity_state"] == "HEALTHY"
 
     redis_required = _redis_required(env)
