@@ -154,6 +154,13 @@ when it rebuilds the URL, so an encoded `&`, `=` or `#` inside a value cannot
 become a separate parameter. The rebuilt URL must canonicalize back to the
 authorized action; otherwise the request is refused before any connection.
 
+**Query parameters are denied unless listed.** `MCC_EGRESS_ALLOWED_QUERY_PARAMS`
+is a comma-separated list of exact, case-sensitive parameter names. A request
+with any other parameter is `DENY` (`QUERY_NOT_ALLOWED`), with or without a
+mandate; it does not become an ESCALATE. Listing a name allows **any value** for
+it, and `MCC_EGRESS_MAX_AMOUNT` limits `body.amount` only. Do not list a
+parameter the upstream treats as an amount, a recipient or a command.
+
 -----
 
 ## SSRF model

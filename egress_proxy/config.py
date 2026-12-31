@@ -29,6 +29,10 @@ class EgressSettings(BaseSettings):
     egress_actor_mandate: str = "agent/egress"   # who holds the http.egress mandate
     allowed_hosts: str = ""                   # CSV; empty = none (deny-by-default)
     allowed_methods: str = "get,post,put,patch,delete"
+    # CSV of query parameter NAMES a request may carry (exact, case-sensitive).
+    # Empty = none: a request with any query parameter is denied. Listing a
+    # name allows any value for it; ``max_amount`` reads the JSON body only.
+    allowed_query_params: str = ""
     max_amount: Optional[int] = None          # CONSTRAIN cap on body.amount (if any)
 
     # Destination safety (SSRF). Loopback/private allowed ONLY by explicit config
@@ -78,3 +82,7 @@ class EgressSettings(BaseSettings):
 
     def allowed_methods_list(self) -> List[str]:
         return [m.upper() for m in _csv(self.allowed_methods)]
+
+    def allowed_query_params_list(self) -> List[str]:
+        # Not _csv(): parameter names are case-sensitive for the upstream.
+        return [v.strip() for v in self.allowed_query_params.split(",") if v.strip()]

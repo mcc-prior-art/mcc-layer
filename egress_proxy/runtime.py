@@ -6,8 +6,8 @@ in-process governed client ``GovernedMCCClient`` (AuthorityModel + DecisionEngin
 ApprovalService + nonce/idempotency/velocity/approval/challenge registries). The
 proxy supplies only:
 
-* the **egress authority policy** (which is just an ``AuthorityModel`` config —
-  ``http.request`` requires the ``http.egress`` mandate; ALLOW within bounds,
+* the **egress authority policy** (which is just an ``AuthorityModel`` config
+  plus a list of permitted query parameter names — ``http.request`` requires the ``http.egress`` mandate; ALLOW within bounds,
   CONSTRAIN on a clampable breach, ESCALATE without a mandate, DENY otherwise);
 * the **governed executor** (the outbound HTTP call);
 * the **destination policy** (SSRF).
@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from mcc_core import (
     ActionPolicy,
+    AuthorityDecision,
     AuthorityModel,
     Mandate,
     MandateRegistry,
@@ -48,6 +49,43 @@ from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsol
 from .config import EgressSettings
 from .executor import HTTPEgressExecutor
 from .ssrf import DestinationPolicy, Resolver
+
+
+class EgressAuthorityModel(AuthorityModel):
+    """``AuthorityModel`` plus the one egress rule the constraint convention
+    cannot express: every query parameter NAME must be listed.
+
+    A bound such as ``max_body.amount`` says nothing about a second ``amount``
+    in the query string, and an upstream may read either. An unlisted name is
+    ``DENY`` for every identity, with or without a mandate, so it never reaches
+    an operator as an ESCALATE. This is a deployment rule, like the host list.
+    """
+
+    def __init__(self, *, allowed_query_params: List[str], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.allowed_query_params = frozenset(allowed_query_params)
+
+    def _query_allowed(self, query: Any) -> bool:
+        if query is None:
+            return True
+        # Anything but the canonical list of [name, value] pairs is refused.
+        return isinstance(query, (list, tuple)) and all(
+            isinstance(pair, (list, tuple)) and len(pair) == 2
+            and isinstance(pair[0], str) and pair[0] in self.allowed_query_params
+            for pair in query)
+
+    def evaluate(self, *, identity: str, action: str,
+                 context: Optional[Dict[str, Any]] = None,
+                 now: Optional[int] = None) -> AuthorityDecision:
+        if not self._query_allowed((context or {}).get("query")):
+            # The names are caller-controlled text: left out of the reason.
+            return AuthorityDecision(
+                verdict=Verdict.DENY,
+                reason="QUERY_NOT_ALLOWED: the request carries a query parameter that is not "
+                       "listed in MCC_EGRESS_ALLOWED_QUERY_PARAMS",
+                constraints={}, matched_action=action, authority_required="http.egress",
+                mandate_holder=None)
+        return super().evaluate(identity=identity, action=action, context=context, now=now)
 
 
 def build_egress_authority(settings: EgressSettings) -> AuthorityModel:
@@ -74,7 +112,9 @@ def build_egress_authority(settings: EgressSettings) -> AuthorityModel:
                      on_mandate=Verdict.ALLOW, on_violation=Verdict.CONSTRAIN,
                      without_mandate=Verdict.ESCALATE),
     ]
-    return AuthorityModel(registry=registry, policies=policies, default=Verdict.DENY)
+    return EgressAuthorityModel(
+        allowed_query_params=settings.allowed_query_params_list(),
+        registry=registry, policies=policies, default=Verdict.DENY)
 
 
 def build_destination_policy(settings: EgressSettings) -> DestinationPolicy:
@@ -269,5 +309,6 @@ def _policy_hash(settings: EgressSettings) -> str:
         "actor": settings.egress_actor_mandate,
         "allowed_hosts": settings.allowed_hosts_list(),
         "allowed_methods": settings.allowed_methods_list(),
+        "allowed_query_params": sorted(settings.allowed_query_params_list()),
         "max_amount": settings.max_amount,
     }))
