@@ -146,15 +146,39 @@ restart could be sent again after it.
 
 **Behind a proxy** the path, query and body must arrive as the client sent them.
 
+**VoltAgent and its evaluator quorum.** The TypeScript client signs too
+(`integrations/voltagent/src/request-signing.ts`), and the three VoltAgent
+composes run signing agents only:
+`integrations.voltagent.mcc_side.provision_agents` writes each agent's key pair
+(the gateway package itself never handles private keys), and the gateway and the quorum require signatures.
+
+The quorum evaluates every operation at the gateway before it votes. It used to
+do so with the agent's bearer key, which let whoever controlled the quorum act
+as the agent. A signing agent instead signs that one `/evaluate` request for the
+gateway and puts it in the vote request (`evaluate_request`: exact body and
+signature). The quorum refuses it unless it asks about exactly the operation to
+vote on, passes it on byte for byte, and cannot use it again or anywhere else.
+
+| Agent setting | Meaning |
+|---|---|
+| `MCC_AGENT_SIGNATURE_AUDIENCE` | The gateway's audience. |
+| `MCC_QUORUM_SIGNATURE_AUDIENCE` | The quorum's own `MCC_AGENT_SIGNATURE_AUDIENCE`. |
+
+An existing pilot moves over on the next `make pilot-up`: the provisioner
+replaces each bearer credential with a signing one, and the old key stops
+working. It refuses to go back.
+
 **Migration.** Per agent: register the public key as a second credential of the
 same principal, switch the client, revoke the bearer credential. A credential is
 either signing or bearer, never both.
 
 **Not covered**
 - A compromised agent process can still sign as itself.
-- The VoltAgent TypeScript client, its evaluator quorum and the pilot composes
-  still use bearer keys. The quorum forwards the agent's key to `/evaluate`,
-  which a signature for another service cannot replace.
+- The Python agents of the other composes (`docker-compose.pilot.yml`,
+  `docker-compose.notify-pilot.yml`, `docker-compose.reference-agent.yml` and
+  `deploy/pilot/`) still use bearer keys.
+- In the composes the provisioner generates the agent's key and writes it to the
+  agent's volume. It never reaches a server, but it is a file, not a TPM or KMS key.
 - The operator key is still a bearer key.
 
 ## Provisioning, rotation and revocation
@@ -193,8 +217,8 @@ python scripts/generate_agent_credential.py --config secrets/agents.json --revok
 
 Every service asks the shared list on **every** request from a registered agent
 and caches nothing. A request that arrives after the revocation is refused
-(`403 AGENT_CREDENTIAL_REVOKED`) on every gateway, egress proxy, `main.py` and
-Pilot Execution API that uses the same Redis namespace.
+(`403 AGENT_CREDENTIAL_REVOKED`) on every gateway, egress proxy, `main.py`,
+Pilot Execution API and VoltAgent evaluator quorum that uses the same Redis namespace.
 
 - **The list cannot be read:** agents are refused, `503 AGENT_REVOCATION_UNAVAILABLE`.
   With `MCC_REVOCATION_BACKEND=redis` these services therefore need Redis for
@@ -255,9 +279,9 @@ boundary:
 
 | Element | Holds |
 |---|---|
-| `agent-credentials-init`: one-shot `python -m gateway.agent_provisioning`, root, `network_mode: none` | The only process that ever sees more than one raw agent key. It writes each agent's credential (mode 0400, owned by that agent's runtime uid) into **that agent's own named volume**. It also writes the registry, SHA-256 hashes only, for the gateway and quorum. |
+| `agent-credentials-init`: one-shot `python -m gateway.agent_provisioning`, root, `network_mode: none` | The only process that ever sees more than one raw agent key. It writes each agent's credential (mode 0400, owned by that agent's runtime uid) into **that agent's own named volume**. It also writes the registry, SHA-256 hashes (public keys for signing agents) only, for the gateway and quorum. |
 | Each agent container (one per principal) | Its own volume, mounted **read-only** at `/run/mcc-agent` (`MCC_AGENT_CREDENTIAL_FILE`). Nothing else: no provisioning map, no other agent's key, no tenant shared key (`MCC_GATEWAY_API_KEY`), no operator key. |
-| Gateway and quorum | The hash-only registry. |
+| Gateway and quorum | The registry: hashes or public keys, no agent key. |
 | Operator tooling | The operator key only. It approves and hands the single-use mandate back. The **agent executes** its own approved operation. |
 | `.env.pilot` | No agent key at all. |
 | `.dockerignore` | Keeps `.env*`, `secrets/`, `*.key`, `*.pem` and credential files out of every build context and image. |
@@ -404,7 +428,8 @@ regression tests: `tests/test_f1_consensus_identity_http.py`.
 - **The evaluator quorum votes only for the agent that asked.** `/vote`
   requires a registered per-agent credential (its own shared key only in
   explicit `legacy-shared-key` mode); `actor` must be that principal; the
-  quorum forwards that same credential to `/evaluate`, so the gateway
+  quorum forwards that same credential to `/evaluate` (for a signing agent, the
+  request it signed for the gateway; see *Signed requests*), so the gateway
   authenticates the principal the votes are for; every vote carries the
   tenant. Evaluators that sign votes themselves (reference
   `ConsensusAuthorizer`, pilot driver) take the tenant and principal from the

@@ -15,6 +15,7 @@ import { resolveAgentIdentity } from "./agent-credential.js";
 import { MccClient } from "./mcc-client.js";
 import type { GovernedOutcome } from "./mcc-client.js";
 import { resolveModel } from "./model.js";
+import type { AgentSigning } from "./request-signing.js";
 import type { ProposalIdentity } from "./schemas.js";
 import { createGovernedNotificationTool } from "./tools/governed-notification.js";
 
@@ -53,7 +54,8 @@ export function createGovernedAgent(config: GovernedAgentConfig): Agent {
 export interface AgentIdentityEnv {
   gatewayUrl: string;
   quorumUrl: string;
-  apiKey: string;
+  apiKey?: string;
+  signing?: AgentSigning;
   identity: ProposalIdentity;
 }
 
@@ -61,11 +63,16 @@ export interface AgentIdentityEnv {
 export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentIdentityEnv {
   // V05 (part 2): the actor is this agent's provisioned principal; its key is
   // the ONE credential this container was given (see agent-credential.ts).
-  const { actor, apiKey } = resolveAgentIdentity(env, env.MCC_VOLTAGENT_ACTOR, "agent/notify-bot");
+  const { actor, apiKey, signing } = resolveAgentIdentity(
+    env,
+    env.MCC_VOLTAGENT_ACTOR,
+    "agent/notify-bot",
+  );
   return {
     gatewayUrl: env.MCC_GATEWAY_URL ?? "http://mcc-gateway:8001",
     quorumUrl: env.MCC_QUORUM_URL ?? "http://mcc-evaluator-quorum:8080",
     apiKey,
+    signing,
     identity: {
       actor,
       resource: env.MCC_VOLTAGENT_RESOURCE ?? "crm",
@@ -86,6 +93,7 @@ export async function buildGovernedAgentFromEnv(
     gatewayUrl: cfg.gatewayUrl,
     quorumUrl: cfg.quorumUrl,
     apiKey: cfg.apiKey,
+    signing: cfg.signing,
     // NOTE: no operatorKey — the agent process is never an approver.
   });
   const { model, provider } = await resolveModel(env);

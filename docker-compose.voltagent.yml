@@ -13,7 +13,7 @@
 #   evaluator-quorum   independent N-of-M evaluators (hold the private keys); sign
 #                      votes only for executable decisions. VoltAgent never holds a key.
 #   agent-credentials-init  one-shot trusted provisioner: one credential per
-#                      agent into that agent's own volume + a hash-only registry.
+#                      agent into that agent's own volume + a registry of public keys.
 #   voltagent-agent    the real VoltAgent agent as agent/notify-bot (its own
 #                      credential only). Talks to the gateway + quorum only;
 #                      no notification-service client, no operator key, no bypass.
@@ -63,14 +63,14 @@ services:
       dockerfile: integrations/voltagent/docker/Dockerfile.mcc
     # V05 (part 2) -- TRUSTED PROVISIONING BOUNDARY (one-shot, no network).
     # A fresh random credential per agent into THAT agent's own volume; the
-    # registry (SHA-256 hashes only) into mcc-config. The only container that
+    # registry (public keys only) into mcc-config. The only container that
     # ever sees more than one raw agent key. No agent key is committed.
     user: "0:0"
     network_mode: none
     command:
       - "python"
       - "-m"
-      - "gateway.agent_provisioning"
+      - "integrations.voltagent.mcc_side.provision_agents"
       - "--registry"
       - "/config/agent_credentials.json"
       - "--tenant-id"
@@ -110,9 +110,12 @@ services:
       # must also ALLOW the operation. Set only here (mcc-gateway); the
       # voltagent-agent never reads or supplies this file.
       MCC_AUTHORITY_POLICY_CONFIG: "/app/authority_policy.notify.json"
-      # V05 (part 2): per-agent credential registry -- SHA-256 hashes only,
+      # V05 (part 2): per-agent credential registry -- public keys only,
       # written by agent-credentials-init. The gateway never sees a raw agent key.
       MCC_AGENT_CREDENTIALS_CONFIG: "/config/agent_credentials.json"
+      # Agents sign every request (docs/AGENT_IDENTITY.md); no bearer key works.
+      MCC_AGENT_SIGNATURE_AUDIENCE: "voltagent-gateway"
+      MCC_REQUIRE_SIGNED_AGENTS: "true"
       MCC_GATEWAY_MODE: "inline"
       MCC_GATEWAY_AUDIT_LOG_PATH: "/data/audit.jsonl"
       # Receipt-verifying governed executor: EXECUTED only on a confirmed receipt.
@@ -128,6 +131,7 @@ services:
       MCC_VELOCITY_BACKEND: "redis"
       MCC_APPROVAL_BACKEND: "redis"
       MCC_CHALLENGE_BACKEND: "redis"
+      MCC_REVOCATION_BACKEND: "redis"
       # Clock-skew hardening (PR #122): resolve `now` for approval/mandate/
       # gate validity checks from this SAME shared, validated Redis clock
       # rather than each gateway instance's own local clock.
@@ -165,8 +169,16 @@ services:
       MCC_GATEWAY_API_KEY: "demo-key"
       MCC_EVALUATOR_KEYS_DIR: "/config"
       # V05 (part 2): also accept the agents' own registered credentials
-      # (the hash-only registry agent-credentials-init wrote).
+      # (the registry agent-credentials-init wrote).
       MCC_AGENT_CREDENTIALS_CONFIG: "/config/agent_credentials.json"
+      # Agents sign every request (docs/AGENT_IDENTITY.md); no bearer key works.
+      MCC_AGENT_SIGNATURE_AUDIENCE: "voltagent-quorum"
+      MCC_REQUIRE_SIGNED_AGENTS: "true"
+      # One-time ids, revoked credentials and the clock are shared with the gateway.
+      MCC_REDIS_URL: "redis://redis:6379/0"
+      MCC_NONCE_BACKEND: "redis"
+      MCC_REVOCATION_BACKEND: "redis"
+      MCC_TIME_TRUST_BACKEND: "redis"
     volumes:
       - mcc-config:/config:ro
     networks: [agent_edge, gov_internal]
@@ -190,6 +202,8 @@ services:
       MCC_GATEWAY_URL: "http://mcc-gateway:8001"
       MCC_QUORUM_URL: "http://evaluator-quorum:8080"
       MCC_AGENT_CREDENTIAL_FILE: "/run/mcc-agent/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "voltagent-gateway"
+      MCC_QUORUM_SIGNATURE_AUDIENCE: "voltagent-quorum"
       MCC_PILOT_STATE_DIR: "/pilot-state"
       MCC_VOLTAGENT_RESOURCE: "crm"
       # Deterministic offline model by default (no paid API). Set
@@ -216,6 +230,8 @@ services:
       MCC_GATEWAY_URL: "http://mcc-gateway:8001"
       MCC_QUORUM_URL: "http://evaluator-quorum:8080"
       MCC_AGENT_CREDENTIAL_FILE: "/run/mcc-agent/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "voltagent-gateway"
+      MCC_QUORUM_SIGNATURE_AUDIENCE: "voltagent-quorum"
       MCC_PILOT_STATE_DIR: "/pilot-state"
       MCC_VOLTAGENT_RESOURCE: "crm"
       # Deterministic offline model by default (no paid API). Set

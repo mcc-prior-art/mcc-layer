@@ -15,6 +15,7 @@ import type { ClinicIdentity } from "./clinic-schemas.js";
 import type { GovernedOutcome } from "./mcc-client.js";
 import { MccClient } from "./mcc-client.js";
 import { resolveModel } from "./model.js";
+import type { AgentSigning } from "./request-signing.js";
 import { createGovernedClinicTool } from "./tools/clinic-action.js";
 
 const INSTRUCTIONS =
@@ -53,17 +54,23 @@ export function createClinicAgent(config: ClinicAgentConfig): Agent {
 export interface ClinicAgentEnv {
   gatewayUrl: string;
   quorumUrl: string;
-  apiKey: string;
+  apiKey?: string;
+  signing?: AgentSigning;
   identity: ClinicIdentity;
 }
 
 export function clinicAgentEnv(env: NodeJS.ProcessEnv = process.env): ClinicAgentEnv {
   // V05 (part 2): the clinic agent's OWN provisioned credential (agent-credential.ts).
-  const { actor, apiKey } = resolveAgentIdentity(env, env.MCC_CLINIC_ACTOR, "agent/axflow-clinic");
+  const { actor, apiKey, signing } = resolveAgentIdentity(
+    env,
+    env.MCC_CLINIC_ACTOR,
+    "agent/axflow-clinic",
+  );
   return {
     gatewayUrl: env.MCC_GATEWAY_URL ?? "http://mcc-gateway:8001",
     quorumUrl: env.MCC_QUORUM_URL ?? "http://evaluator-quorum:8080",
     apiKey,
+    signing,
     identity: {
       actor,
       clinicId: env.MCC_CLINIC_ID ?? "clinic-1",
@@ -85,6 +92,7 @@ export async function buildClinicAgentFromEnv(
     gatewayUrl: cfg.gatewayUrl,
     quorumUrl: cfg.quorumUrl,
     apiKey: cfg.apiKey,
+    signing: cfg.signing,
     // NOTE: no operatorKey — the agent process is never an approver.
   });
   const providerName = (env.MCC_VOLTAGENT_MODEL_PROVIDER ?? "deterministic").trim().toLowerCase();

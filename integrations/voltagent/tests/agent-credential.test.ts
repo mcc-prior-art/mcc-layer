@@ -1,9 +1,11 @@
 // V05 (part 2): one agent process = one provisioned credential, and the
 // escalating agent (not the operator) executes its own approved operation.
 // Offline: no gateway is contacted (a recording fake client stands in).
+import { type KeyObject, generateKeyPairSync, verify } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   AgentCredentialError,
@@ -18,7 +20,8 @@ import {
   executeApprovedFromState,
   loadApprovedEscalation,
 } from "../src/approved-continuation.js";
-import type { MccClient } from "../src/mcc-client.js";
+import { MccClient } from "../src/mcc-client.js";
+import { RequestSigner } from "../src/request-signing.js";
 
 const CRED = {
   tenant_id: "pilot",
@@ -83,6 +86,69 @@ describe("per-agent credential file (fail-closed)", () => {
   it("without a credential file (local dev only) it falls back to the shared tenant key", () => {
     const out = resolveAgentIdentity({ MCC_GATEWAY_API_KEY: "shared" }, undefined, "agent/x");
     expect(out).toEqual({ actor: "agent/x", apiKey: "shared", provisioned: false });
+  });
+});
+
+// ---- a signing credential ------------------------------------------------- //
+
+const pem = (key: KeyObject) => String(key.export({ type: "pkcs8", format: "pem" })).trim();
+const PAIR = generateKeyPairSync("ed25519");
+const { api_key: _bearer, ...IDENTITY_FIELDS } = CRED;
+const SIGNING = { ...IDENTITY_FIELDS, signing_key: pem(PAIR.privateKey) };
+const AUDIENCES = {
+  MCC_AGENT_SIGNATURE_AUDIENCE: "gw",
+  MCC_QUORUM_SIGNATURE_AUDIENCE: "quorum",
+};
+
+describe("a credential that signs requests", () => {
+  it("gives the agent a signer and no bearer key", () => {
+    const cfg = agentEnv({ MCC_AGENT_CREDENTIAL_FILE: credFile(SIGNING), ...AUDIENCES });
+    expect(cfg.identity.actor).toBe("agent/a");
+    expect(cfg.apiKey).toBeUndefined();
+    expect(cfg.signing?.gatewayAudience).toBe("gw");
+    expect(cfg.signing?.quorumAudience).toBe("quorum");
+    // Printing the configuration does not print the key.
+    expect(inspect(cfg, { depth: 9 })).not.toContain(SIGNING.signing_key.split("\n")[1]);
+  });
+
+  it.each(Object.keys(AUDIENCES))("refuses to start without %s", (name) => {
+    const env = { MCC_AGENT_CREDENTIAL_FILE: credFile(SIGNING), ...AUDIENCES, [name]: " " };
+    expect(() => agentEnv(env)).toThrow(new RegExp(name));
+  });
+
+  const x25519 = pem(generateKeyPairSync("x25519").privateKey);
+  it.each([
+    ["a bearer key next to it", { ...SIGNING, api_key: "k" }],
+    ["text that is not a key", { ...SIGNING, signing_key: "canary-secret" }],
+    ["another key type", { ...SIGNING, signing_key: x25519 }],
+  ])("refuses %s, without repeating the key", (_label, doc) => {
+    const env = { MCC_AGENT_CREDENTIAL_FILE: credFile(doc), ...AUDIENCES };
+    expect(() => agentEnv(env)).toThrow(AgentCredentialError);
+    expect(() => agentEnv(env)).not.toThrow(/canary-secret/);
+  });
+
+  it("signs exactly the request, in the encoding the server requires", () => {
+    const signer = new RequestSigner("a-1é", SIGNING.signing_key);
+    const url = "http://gw:8001/v1/operations/x%2Fy?z=1";
+    const header = signer.sign("gw", "GET", url, "");
+    expect(header).toMatch(/^[A-Za-z0-9_=-]+$/);
+    const text = Buffer.from(header, "base64url").toString("ascii");
+    const { sig, ...claims } = JSON.parse(text) as Record<string, string>;
+    expect(claims.target).toBe("/v1/operations/x%2Fy?z=1");
+    expect(claims.kid).toBe("a-1é");
+    expect(text).toContain("a-1\\u00e9");
+    expect(text).toMatch(/^\{"aud":"gw","body_sha256":"sha256:e3b0c442[0-9a-f]{56}","exp":\d+,/);
+    const signed = text.replace(/,"sig":"[^"]+"/, "");
+    const proof = Buffer.from(sig ?? "", "base64");
+    expect(verify(null, Buffer.from(signed), PAIR.publicKey, proof)).toBe(true);
+    expect(signer.sign("gw", "GET", url, "")).not.toBe(header);
+  });
+
+  it("the client refuses to be built with both credentials, or with neither", () => {
+    const urls = { gatewayUrl: "http://g", quorumUrl: "http://q" };
+    const { signing } = agentEnv({ MCC_AGENT_CREDENTIAL_FILE: credFile(SIGNING), ...AUDIENCES });
+    expect(() => new MccClient(urls)).toThrow(/exactly one/);
+    expect(() => new MccClient({ ...urls, apiKey: "k", signing })).toThrow(/exactly one/);
   });
 });
 

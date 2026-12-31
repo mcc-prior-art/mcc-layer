@@ -71,7 +71,7 @@ services:
     command:
       - "python"
       - "-m"
-      - "gateway.agent_provisioning"
+      - "integrations.voltagent.mcc_side.provision_agents"
       - "--registry"
       - "/config/agent_credentials.json"
       - "--tenant-id"
@@ -103,9 +103,12 @@ services:
         exec uvicorn gateway.app:app --host 0.0.0.0 --port 8001
     environment:
       MCC_GATEWAY_MODE: "inline"
-      # V05 (part 2): the per-agent credential registry -- SHA-256 hashes only,
+      # V05 (part 2): the per-agent credential registry -- public keys only,
       # written by agent-credentials-init. The gateway never sees a raw agent key.
       MCC_AGENT_CREDENTIALS_CONFIG: "/config/agent_credentials.json"
+      # Agents sign every request (docs/AGENT_IDENTITY.md); no bearer key works.
+      MCC_AGENT_SIGNATURE_AUDIENCE: "clinic-gateway"
+      MCC_REQUIRE_SIGNED_AGENTS: "true"
       # Independent authority-side policy (PROPOSAL != PERMISSION): an
       # authenticated operator key alone no longer suffices to grant an
       # ESCALATE approval -- this exact, independently configured policy
@@ -165,6 +168,13 @@ services:
       # V05 (part 2): also accept the agents' own registered credentials
       # (the registry the gateway wrote into the shared config volume).
       MCC_AGENT_CREDENTIALS_CONFIG: "/config/agent_credentials.json"
+      # Agents sign every request (docs/AGENT_IDENTITY.md); no bearer key works.
+      MCC_AGENT_SIGNATURE_AUDIENCE: "clinic-quorum"
+      MCC_REQUIRE_SIGNED_AGENTS: "true"
+      # One-time ids, revoked credentials and the clock are shared with the gateway.
+      MCC_NONCE_BACKEND: "redis"
+      MCC_REVOCATION_BACKEND: "redis"
+      MCC_TIME_TRUST_BACKEND: "redis"
     volumes:
       - clinic-config:/config:ro
     networks: [agent_edge, gov_internal]
@@ -194,6 +204,8 @@ services:
       # provisioned credential (read-only volume); never the provisioning map,
       # the tenant's shared key, another agent's key or the operator key.
       MCC_AGENT_CREDENTIAL_FILE: "/run/mcc-agent/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "clinic-gateway"
+      MCC_QUORUM_SIGNATURE_AUDIENCE: "clinic-quorum"
       MCC_CLINIC_ID: "clinic-1"
       MCC_VOLTAGENT_MODEL_PROVIDER: "deterministic"
       MCC_VOLTAGENT_MODEL: "${MCC_VOLTAGENT_MODEL:-}"

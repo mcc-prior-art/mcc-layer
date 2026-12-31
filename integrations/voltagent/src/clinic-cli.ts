@@ -77,6 +77,7 @@ async function main(): Promise<number> {
     gatewayUrl: cfg.gatewayUrl,
     quorumUrl: cfg.quorumUrl,
     apiKey: cfg.apiKey,
+    signing: cfg.signing,
   });
   await readinessClient.waitUntilReady();
 
@@ -141,6 +142,7 @@ async function executeApproved(): Promise<number> {
     gatewayUrl: cfg.gatewayUrl,
     quorumUrl: cfg.quorumUrl,
     apiKey: cfg.apiKey,
+    signing: cfg.signing,
   });
   await client.waitUntilReady();
   const { code } = await executeApprovedFromState({

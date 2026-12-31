@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createGovernedAgent } from "../src/agent.js";
+import { agentEnv, buildGovernedAgentFromEnv, createGovernedAgent } from "../src/agent.js";
 import { MccClient } from "../src/mcc-client.js";
 import { createDeterministicModel } from "../src/model.js";
 import { type ProposalIdentity, buildProposal } from "../src/schemas.js";
@@ -11,6 +11,7 @@ import {
   QUORUM_URL,
   SKIP_INTEGRATION,
   agentKey,
+  signingAgentEnv,
 } from "./_config.js";
 
 const IDENTITY: ProposalIdentity = { actor: "agent/notify-bot", resource: "crm" };
@@ -175,5 +176,115 @@ describe.skipIf(SKIP_INTEGRATION)("VoltAgent governed integration (real MCC gate
     await agent.generateText("Send a confirmation to customer-123 that their order was approved");
     expect(captured?.status).toBe("EXECUTED");
     expect(captured?.executed).toBe(true);
+  });
+});
+
+// The agents as the Docker pilots run them: an Ed25519 key from the
+// provisioner, every request signed, no bearer key anywhere.
+interface Sent {
+  url: string;
+  init: RequestInit;
+}
+
+function signingClient(principal: string, sent: Sent[] = [], operatorKey?: string): MccClient {
+  const { gatewayUrl, quorumUrl, signing } = agentEnv(signingAgentEnv(principal));
+  const fetchImpl: typeof fetch = (url, init) => {
+    sent.push({ url: String(url), init: init ?? {} });
+    return fetch(url, init);
+  };
+  return new MccClient({ gatewayUrl, quorumUrl, signing, operatorKey, fetchImpl });
+}
+
+async function resend(sent: Sent, headers = sent.init.headers) {
+  const { method, body } = sent.init;
+  const resp = await fetch(sent.url, { method, body, headers });
+  return { status: resp.status, detail: ((await resp.json()) as { detail?: string }).detail };
+}
+
+describe.skipIf(SKIP_INTEGRATION)("an agent that signs its requests (real MCC gateway)", () => {
+  it("ALLOW and CONSTRAIN execute through the quorum; nothing sent works a second time", async () => {
+    const sent: Sent[] = [];
+    const client = signingClient("agent/notify-bot", sent);
+    const allow = await client.governNotification(
+      propose({ correlationId: "corr-sig-1", message: "готово ✓ 😀" }),
+      "corr-sig-1",
+    );
+    expect(allow.error).toBeUndefined();
+    expect(allow.status).toBe("EXECUTED");
+    expect(allow.receipt?.receiptVerified).toBe(true);
+    const clamped = await client.governNotification(
+      propose({ correlationId: "corr-sig-2", priority: "urgent" }),
+      "corr-sig-2",
+    );
+    expect(clamped.verdict).toBe("CONSTRAIN");
+    expect(clamped.status).toBe("EXECUTED");
+    expect(clamped.finalPayload?.priority).toBe(3);
+
+    expect(sent.length).toBeGreaterThan(8);
+    for (const request of sent) {
+      expect(new Headers(request.init.headers).has("x-api-key")).toBe(false);
+      expect(await resend(request)).toEqual({ status: 401, detail: "AGENT_SIGNATURE_REPLAYED" });
+    }
+    // Nor does the question the quorum passed on to the gateway.
+    const vote = sent.find((s) => s.url.endsWith("/vote"));
+    const { evaluate_request } = JSON.parse(String(vote?.init.body));
+    const evaluate = {
+      url: `${GATEWAY_URL}/evaluate`,
+      init: { method: "POST", body: evaluate_request.body },
+    };
+    const headers = {
+      "content-type": "application/json",
+      "MCC-Agent-Signature": evaluate_request.signature,
+    };
+    expect(await resend(evaluate, headers)).toEqual({
+      status: 401,
+      detail: "AGENT_SIGNATURE_REPLAYED",
+    });
+  });
+
+  it("DENY executes nothing", async () => {
+    const out = await signingClient("agent/notify-bot").governNotification(
+      propose({ channel: "pager" }),
+      "corr-sig-deny",
+    );
+    expect(out.verdict).toBe("DENY");
+    expect(out.executed).toBe(false);
+  });
+
+  it("ESCALATE executes after approval, by the agent that asked", async () => {
+    const proposal = propose(
+      { correlationId: "corr-sig-esc" },
+      { actor: "agent/unknown", resource: "crm" },
+    );
+    const agent = signingClient("agent/unknown");
+    const pending = await agent.governNotification(proposal, "corr-sig-esc");
+    expect(pending.status).toBe("PENDING_APPROVAL");
+    const id = pending.approvalRequestId as string;
+    const operator = signingClient("agent/unknown", [], OPERATOR_KEY);
+    const { mandate } = await operator.approveAsOperator(id, "corr-sig-esc");
+
+    const thief = signingClient("agent/notify-bot");
+    const stolen = await thief.executeApprovedNotification(proposal, id, mandate, "corr-sig-esc");
+    expect(stolen.executed).toBe(false);
+    const done = await agent.executeApprovedNotification(proposal, id, mandate, "corr-sig-esc");
+    expect(done.status).toBe("EXECUTED");
+  });
+
+  it("one agent's key obtains nothing in another agent's name", async () => {
+    const out = await signingClient("agent/unknown").governNotification(
+      propose({ correlationId: "corr-sig-other" }),
+      "corr-sig-other",
+    );
+    expect(out.status).toBe("ERROR");
+    expect(out.error).toMatch(/AGENT_PRINCIPAL_MISMATCH/);
+  });
+
+  it("the real VoltAgent agent runs on its provisioned signing credential", async () => {
+    let status = "";
+    const { agent } = await buildGovernedAgentFromEnv(signingAgentEnv("agent/notify-bot"), (o) => {
+      status = o.status;
+    });
+    await agent.generateText("Send a confirmation to customer-123 that their order was approved");
+    expect(status).toBe("EXECUTED");
   });
 });

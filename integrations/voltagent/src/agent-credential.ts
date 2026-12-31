@@ -15,6 +15,11 @@
  *  - the agent's principal comes from the file; a separately configured actor
  *    that differs from it is refused (ambiguous identity).
  *
+ * The credential is either a key to sign requests with (request-signing.ts), as
+ * in the Docker pilots, or a bearer key, never both. A signing agent also needs
+ * the names of the two services it signs for: MCC_AGENT_SIGNATURE_AUDIENCE (the
+ * gateway) and MCC_QUORUM_SIGNATURE_AUDIENCE.
+ *
  * Without MCC_AGENT_CREDENTIAL_FILE the agent uses the tenant's shared key
  * (local development against the in-process test server only). The gateway
  * refuses that key on every identity route (/mandates/execute, /approvals,
@@ -22,15 +27,16 @@
  */
 
 import { readFileSync } from "node:fs";
+import { type AgentSigning, RequestSigner } from "./request-signing.js";
 
 export interface AgentCredential {
   tenantId: string;
   principalId: string;
   credentialId: string;
-  apiKey: string;
+  /** Exactly one of the two is set. */
+  apiKey?: string;
+  signer?: RequestSigner;
 }
-
-const FIELDS = ["api_key", "credential_id", "principal_id", "tenant_id"] as const;
 
 export class AgentCredentialError extends Error {}
 
@@ -45,13 +51,14 @@ export function parseAgentCredential(raw: string): AgentCredential {
     throw new AgentCredentialError("agent credential file must be a JSON object (fail-closed)");
   }
   const rec = doc as Record<string, unknown>;
-  const keys = Object.keys(rec).sort();
-  if (keys.length !== FIELDS.length || keys.some((k, i) => k !== FIELDS[i])) {
+  const proof = "signing_key" in rec ? "signing_key" : "api_key";
+  const fields = [proof, "credential_id", "principal_id", "tenant_id"];
+  if (Object.keys(rec).length !== fields.length || fields.some((f) => !(f in rec))) {
     throw new AgentCredentialError(
-      `agent credential file must contain exactly ${FIELDS.join(", ")} (fail-closed)`,
+      `agent credential file must contain exactly ${fields.join(", ")} (fail-closed)`,
     );
   }
-  for (const f of FIELDS) {
+  for (const f of fields) {
     const v = rec[f];
     if (typeof v !== "string" || v === "" || v !== v.trim()) {
       throw new AgentCredentialError(
@@ -59,12 +66,20 @@ export function parseAgentCredential(raw: string): AgentCredential {
       );
     }
   }
-  return {
+  const identity = {
     tenantId: rec.tenant_id as string,
     principalId: rec.principal_id as string,
     credentialId: rec.credential_id as string,
-    apiKey: rec.api_key as string,
   };
+  if (proof === "api_key") return { ...identity, apiKey: rec.api_key as string };
+  try {
+    const signer = new RequestSigner(identity.credentialId, rec.signing_key as string);
+    return { ...identity, signer };
+  } catch {
+    throw new AgentCredentialError(
+      "agent credential field 'signing_key' is not an Ed25519 private key (fail-closed)",
+    );
+  }
 }
 
 /** The provisioned credential, or undefined when none is configured. */
@@ -86,15 +101,23 @@ export function loadAgentCredential(env: NodeJS.ProcessEnv): AgentCredential | u
   return parseAgentCredential(raw);
 }
 
+function audience(env: NodeJS.ProcessEnv, name: string): string {
+  const value = (env[name] ?? "").trim();
+  if (value === "") {
+    throw new AgentCredentialError(`this agent signs its requests; ${name} must be set`);
+  }
+  return value;
+}
+
 /**
- * Resolve (actor, apiKey) for this process. With a provisioned credential the
+ * Resolve the actor and its credential for this process. With a provisioned credential the
  * actor IS its principal; a configured actor that differs is refused.
  */
 export function resolveAgentIdentity(
   env: NodeJS.ProcessEnv,
   configuredActor: string | undefined,
   defaultActor: string,
-): { actor: string; apiKey: string; provisioned: boolean } {
+): { actor: string; apiKey?: string; signing?: AgentSigning; provisioned: boolean } {
   const cred = loadAgentCredential(env);
   if (cred) {
     if (configuredActor !== undefined && configuredActor !== cred.principalId) {
@@ -102,6 +125,14 @@ export function resolveAgentIdentity(
         `configured actor '${configuredActor}' is not this agent's provisioned principal ` +
           `'${cred.principalId}' (fail-closed)`,
       );
+    }
+    if (cred.signer) {
+      const signing = {
+        signer: cred.signer,
+        gatewayAudience: audience(env, "MCC_AGENT_SIGNATURE_AUDIENCE"),
+        quorumAudience: audience(env, "MCC_QUORUM_SIGNATURE_AUDIENCE"),
+      };
+      return { actor: cred.principalId, signing, provisioned: true };
     }
     return { actor: cred.principalId, apiKey: cred.apiKey, provisioned: true };
   }

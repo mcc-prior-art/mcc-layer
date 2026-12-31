@@ -7,7 +7,14 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { GATEWAY_PORT, NOTIFY_PORT, QUORUM_PORT, REPO_ROOT, SKIP_INTEGRATION } from "./_config.js";
+import {
+  AGENT_DIR,
+  GATEWAY_PORT,
+  NOTIFY_PORT,
+  QUORUM_PORT,
+  REPO_ROOT,
+  SKIP_INTEGRATION,
+} from "./_config.js";
 
 let proc: ChildProcess | undefined;
 
@@ -24,6 +31,7 @@ export async function setup(): Promise<void> {
       MCC_GATEWAY_PORT: String(GATEWAY_PORT),
       MCC_QUORUM_PORT: String(QUORUM_PORT),
       MCC_NOTIFY_PORT: String(NOTIFY_PORT),
+      MCC_TEST_AGENT_DIR: AGENT_DIR,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
