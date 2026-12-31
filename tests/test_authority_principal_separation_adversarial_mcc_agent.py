@@ -18,11 +18,10 @@ loopback pilot API -- not mocks.
 from __future__ import annotations
 
 import asyncio
-import socket
 
 import pytest
 
-from examples._demo_server import DemoServer
+from examples._demo_server import DemoServer, free_port
 import pilot_api.app as pilot_app
 from pilot_api import recorded_operations, reset_state
 
@@ -35,10 +34,7 @@ PORT = None
 @pytest.fixture(scope="module", autouse=True)
 def _pilot_server():
     global PORT
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    PORT = s.getsockname()[1]
-    s.close()
+    PORT = free_port()
     server = DemoServer(pilot_app.app, PORT)
     server.start()
     try:

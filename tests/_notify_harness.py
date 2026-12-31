@@ -21,7 +21,6 @@ Test scaffolding only — never imported by runtime code.
 from __future__ import annotations
 
 import json
-import socket
 import tempfile
 from typing import Any, Dict, List, Optional
 
@@ -41,7 +40,7 @@ from gateway.governance_api import (
     evaluate_caller_dep,
 )
 
-from examples._demo_server import DemoServer
+from examples._demo_server import DemoServer, free_port as _free_port
 import pilot_notify.service as notify_service
 from pilot_notify import receipt_verifying_upstream, reset_receipts
 
@@ -81,14 +80,6 @@ def _agent_registry_config(extra_credentials=()):
 def _agent_registry(extra_credentials=()):
     from gateway.agent_identity import AgentCredentialRegistry
     return AgentCredentialRegistry.from_config(_agent_registry_config(extra_credentials))
-
-
-def _free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
 
 
 class NotifyPilotHarness:

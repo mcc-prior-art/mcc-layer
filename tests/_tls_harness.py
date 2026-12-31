@@ -25,6 +25,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from examples._demo_server import free_port as _free_port
+
 DAY = datetime.timedelta(days=1)
 
 
@@ -80,11 +82,6 @@ def write_cert_and_key(tmp: Path, cert, key, *, prefix: str) -> Tuple[str, str]:
 
 def write_ca_bundle(tmp: Path, ca_cert) -> str:
     return _write(tmp, "ca.pem", ca_cert.public_bytes(serialization.Encoding.PEM))
-
-
-def _free_port() -> int:
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-    return port
 
 
 def serve_https(app, certfile: str, keyfile: str, *, timeout: float = 10.0) -> int:

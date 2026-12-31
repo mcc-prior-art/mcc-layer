@@ -370,7 +370,7 @@ mcc-layer/
 ├── server/
 │   └── app.py                 ← DEPRECATED legacy runtime (no decision tokens)
 ├── examples/                  ← demo scripts and execution profiles
-│   ├── _demo_server.py        ← deterministic embedded-uvicorn lifecycle (DemoServer/DemoServers): server.started readiness + should_exit + bounded join + verify-not-alive; prevents the interpreter-finalization SIGSEGV (exit 139); daemon-thread termination never relied upon; free_port() (distinct ephemeral ports — no hardcoded demo ports → no smoke port-race)
+│   ├── _demo_server.py        ← deterministic embedded-uvicorn lifecycle (DemoServer/DemoServers): server.started readiness + should_exit + bounded join + verify-not-alive; prevents the interpreter-finalization SIGSEGV (exit 139); daemon-thread termination never relied upon; free_port() (distinct random ports BELOW the ephemeral range, so no outgoing connection can take one before the server binds; the one helper every example/test uses)
 │   ├── transaction_governance_demo.py ← live E2E over HTTP: idempotency dedup + cumulative ceiling through the gateway (/mandates/execute → EnforcementCoordinator → upstream)
 │   ├── governance_http_demo.py ← live E2E HTTP: mandate execute/revoke + ESCALATE approve→single-use over the real gateway
 │   ├── pilot_reference_integration.py ← reference: agent outbound HTTP via real runtime; ALLOW/DENY/ESCALATE/CONSTRAIN-re-consensus; no bypass

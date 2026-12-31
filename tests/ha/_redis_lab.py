@@ -29,6 +29,7 @@ from typing import Any, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
+from examples._demo_server import free_port
 from mcc_core import (  # noqa: E402
     AuditLog,
     DecisionEngine,
@@ -41,12 +42,6 @@ from mcc_core.coordinator import EnforcementCoordinator  # noqa: E402
 
 REDIS_SERVER_BIN = shutil.which("redis-server") or "/usr/bin/redis-server"
 POLICY_HASH = "sha256:" + "a" * 64
-
-
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class RealRedisServer:
