@@ -88,8 +88,7 @@ services:
     command:
       - "python"
       - "-m"
-      - "gateway.agent_provisioning"
-      - "--signed"
+      - "integrations.voltagent.mcc_side.provision_agents"
       - "--registry"
       - "/config/agent_credentials.json"
       - "--tenant-id"

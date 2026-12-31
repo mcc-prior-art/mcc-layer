@@ -85,7 +85,8 @@ def agent_key(principal_id: str) -> str:
 def _write_registry(path: Path) -> str:
     from gateway.agent_identity import hash_agent_key
     from gateway.agent_provisioning import provision
-    provision(registry_path=str(path), tenant_id=TENANT_ID, signed=True, agents=[
+    from integrations.voltagent.mcc_side import provision_agents
+    provision(registry_path=str(path), tenant_id=TENANT_ID, signing_keys=provision_agents, agents=[
         (p, str(AGENT_DIR / p.split("/")[1])) for p in AGENT_PRINCIPALS])
     config = json.loads(path.read_text())
     config["agents"] += [

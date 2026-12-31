@@ -148,8 +148,9 @@ restart could be sent again after it.
 
 **VoltAgent and its evaluator quorum.** The TypeScript client signs too
 (`integrations/voltagent/src/request-signing.ts`), and the three VoltAgent
-composes run signing agents only: `gateway.agent_provisioning --signed` writes
-each agent's key pair, and the gateway and the quorum require signatures.
+composes run signing agents only:
+`integrations.voltagent.mcc_side.provision_agents` writes each agent's key pair
+(the gateway package itself never handles private keys), and the gateway and the quorum require signatures.
 
 The quorum evaluates every operation at the gateway before it votes. It used to
 do so with the agent's bearer key, which let whoever controlled the quorum act
@@ -278,7 +279,7 @@ boundary:
 
 | Element | Holds |
 |---|---|
-| `agent-credentials-init`: one-shot `python -m gateway.agent_provisioning`, root, `network_mode: none` | The only process that ever sees more than one raw agent key. It writes each agent's credential (mode 0400, owned by that agent's runtime uid) into **that agent's own named volume**. It also writes the registry, SHA-256 hashes (public keys with `--signed`) only, for the gateway and quorum. |
+| `agent-credentials-init`: one-shot `python -m gateway.agent_provisioning`, root, `network_mode: none` | The only process that ever sees more than one raw agent key. It writes each agent's credential (mode 0400, owned by that agent's runtime uid) into **that agent's own named volume**. It also writes the registry, SHA-256 hashes (public keys for signing agents) only, for the gateway and quorum. |
 | Each agent container (one per principal) | Its own volume, mounted **read-only** at `/run/mcc-agent` (`MCC_AGENT_CREDENTIAL_FILE`). Nothing else: no provisioning map, no other agent's key, no tenant shared key (`MCC_GATEWAY_API_KEY`), no operator key. |
 | Gateway and quorum | The registry: hashes or public keys, no agent key. |
 | Operator tooling | The operator key only. It approves and hands the single-use mandate back. The **agent executes** its own approved operation. |

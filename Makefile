@@ -25,7 +25,7 @@ AGENT         := $(COMPOSE) exec -T voltagent-agent
 AGENT_UNKNOWN := $(COMPOSE) exec -T voltagent-agent-unknown
 GATEWAY       := $(COMPOSE) exec -T mcc-gateway
 # The provisioner's own arguments (kept in sync with docker-compose.pilot-voltagent.yml).
-PILOT_PROVISION_ARGS := python -m gateway.agent_provisioning --signed \
+PILOT_PROVISION_ARGS := python -m integrations.voltagent.mcc_side.provision_agents \
 	--registry /config/agent_credentials.json --tenant-id pilot --owner 1000:1000 \
 	--agent agent/notify-bot=/creds/notify-bot --agent agent/unknown=/creds/unknown
 
