@@ -48,12 +48,15 @@ from mcc_core.audit_integrity import (
 )
 from mcc_core.coordinator import ActuationStatus
 from gateway.trust import TrustSet
+from tests._agent_credentials import agent
 
 run = asyncio.run
 
 ACTION = "send_payment"
 RESOURCE = "vendor-1"
 POLICY_HASH = "sha256:" + "0" * 64
+# V05 part 2: the individually authenticated agent every issuance test acts as.
+PAYMENTS_BOT = agent("tenant-1", "agent/payments-bot")
 
 
 def _now() -> int:
@@ -225,7 +228,7 @@ def test_mandate_issuance_blocked_when_integrity_not_healthy(monitor_factory):
     mandate = _mandate(mandate_key)
     out = run(service.execute_with_mandate(
         mandate=mandate, actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=_raw_context(), idempotency_key="op-1", tenant_id="tenant-1",
+        context=_raw_context(), idempotency_key="op-1", tenant_id="tenant-1", agent=PAYMENTS_BOT,
     ))
     assert out.status == "BLOCKED"
     assert "AUDIT_INTEGRITY_NOT_HEALTHY" in out.reason
@@ -239,7 +242,7 @@ def test_mandate_issuance_executes_when_integrity_healthy():
     mandate = _mandate(mandate_key)
     out = run(service.execute_with_mandate(
         mandate=mandate, actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=_raw_context(), idempotency_key="op-2", tenant_id="tenant-1",
+        context=_raw_context(), idempotency_key="op-2", tenant_id="tenant-1", agent=PAYMENTS_BOT,
     ))
     assert out.status == "EXECUTED"
     assert service._test_upstream.calls == 1
@@ -256,7 +259,7 @@ def test_mandate_non_vacuity_without_integrity_monitor_configured_still_executes
     mandate = _mandate(mandate_key)
     out = run(service.execute_with_mandate(
         mandate=mandate, actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=_raw_context(), idempotency_key="op-3", tenant_id="tenant-1",
+        context=_raw_context(), idempotency_key="op-3", tenant_id="tenant-1", agent=PAYMENTS_BOT,
     ))
     assert out.status == "EXECUTED"
     assert service._test_upstream.calls == 1
@@ -274,7 +277,8 @@ def _consensus_keys_and_votes(action, payload, actor, resource, nonce, policy_ha
     votes = [
         issue_vote(k, evaluator_id=kid, action=action, payload=payload, actor=actor,
                   resource=resource, policy_hash=policy_hash, nonce=nonce,
-                  verdict="ALLOW", issued_at=now, not_before=now - 10, not_after=now + 900)
+                  verdict="ALLOW", issued_at=now, not_before=now - 10, not_after=now + 900,
+                  tenant_id="tenant-1")  # F1: votes are bound to the tenant
         for kid, k in keys.items()
     ]
     return trusted, votes
@@ -299,7 +303,7 @@ def test_consensus_issuance_blocked_when_integrity_unhealthy():
     )
     out = run(service.execute_with_consensus(
         votes=votes, actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=context, idempotency_key="op-c1", tenant_id="tenant-1", nonce=nonce,
+        context=context, idempotency_key="op-c1", tenant_id="tenant-1", agent=PAYMENTS_BOT, nonce=nonce,
     ))
     assert out.status == "BLOCKED"
     assert "AUDIT_INTEGRITY_NOT_HEALTHY" in out.reason
@@ -320,7 +324,7 @@ def test_consensus_issuance_executes_when_integrity_healthy():
     )
     out = run(service.execute_with_consensus(
         votes=votes, actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=context, idempotency_key="op-c2", tenant_id="tenant-1", nonce=nonce,
+        context=context, idempotency_key="op-c2", tenant_id="tenant-1", agent=PAYMENTS_BOT, nonce=nonce,
     ))
     assert out.status == "EXECUTED"
     assert service._test_upstream.calls == 1
@@ -537,7 +541,7 @@ def test_healthy_allow_executes_exactly_once_end_to_end():
     mandate = _mandate(mandate_key)
     out = run(service.execute_with_mandate(
         mandate=mandate, actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=_raw_context(), idempotency_key="op-once", tenant_id="tenant-1",
+        context=_raw_context(), idempotency_key="op-once", tenant_id="tenant-1", agent=PAYMENTS_BOT,
     ))
     assert out.status == "EXECUTED"
     assert service._test_upstream.calls == 1
@@ -547,7 +551,7 @@ def test_healthy_allow_executes_exactly_once_end_to_end():
     # execution, not a silent duplicate.
     out2 = run(service.execute_with_mandate(
         mandate=mandate, actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=_raw_context(), idempotency_key="op-once", tenant_id="tenant-1",
+        context=_raw_context(), idempotency_key="op-once", tenant_id="tenant-1", agent=PAYMENTS_BOT,
     ))
     assert out2.status == "BLOCKED"
     assert service._test_upstream.calls == 1
@@ -683,7 +687,7 @@ def test_journal_deletion_after_initialization_blocks_mandate_issuance(destroy):
     mandate = _mandate(mandate_key)
     out = run(service.execute_with_mandate(
         mandate=mandate, actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=_raw_context(), idempotency_key="deletion-mandate-1", tenant_id="tenant-1",
+        context=_raw_context(), idempotency_key="deletion-mandate-1", tenant_id="tenant-1", agent=PAYMENTS_BOT,
     ))
     assert out.status == "BLOCKED"
     assert "AUDIT_INTEGRITY_NOT_HEALTHY" in out.reason
@@ -1032,7 +1036,7 @@ def test_fix_cloned_genesis_collision_is_vetoed_at_the_write_path():
     service_b._test_audit = audit_b
     out_b = run(service_b.execute_with_mandate(
         mandate=_mandate(mandate_key), actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=_raw_context(), idempotency_key="collision-issuance-b", tenant_id="tenant-1",
+        context=_raw_context(), idempotency_key="collision-issuance-b", tenant_id="tenant-1", agent=PAYMENTS_BOT,
     ))
     assert out_b.status == "BLOCKED"
     assert "AUDIT_INTEGRITY_NOT_HEALTHY" in out_b.reason
@@ -1234,7 +1238,7 @@ def test_fix_global_conflict_latch_blocks_every_worker_regardless_of_race_orderi
     service_a._test_audit = audit_a
     out_a = run(service_a.execute_with_mandate(
         mandate=_mandate(mandate_key), actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=_raw_context(), idempotency_key=f"global-latch-issuance-a-{ordering}", tenant_id="tenant-1",
+        context=_raw_context(), idempotency_key=f"global-latch-issuance-a-{ordering}", tenant_id="tenant-1", agent=PAYMENTS_BOT,
     ))
     assert out_a.status == "BLOCKED"
     assert "AUDIT_INTEGRITY_NOT_HEALTHY" in out_a.reason
@@ -1244,7 +1248,7 @@ def test_fix_global_conflict_latch_blocks_every_worker_regardless_of_race_orderi
     service_b._test_audit = audit_b
     out_b = run(service_b.execute_with_mandate(
         mandate=_mandate(mandate_key), actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
-        context=_raw_context(), idempotency_key=f"global-latch-issuance-b-{ordering}", tenant_id="tenant-1",
+        context=_raw_context(), idempotency_key=f"global-latch-issuance-b-{ordering}", tenant_id="tenant-1", agent=PAYMENTS_BOT,
     ))
     assert out_b.status == "BLOCKED"
     assert "AUDIT_INTEGRITY_NOT_HEALTHY" in out_b.reason

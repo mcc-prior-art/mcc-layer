@@ -200,6 +200,7 @@ class EgressRuntime:
             consensus_threshold=settings.consensus_threshold,
             trusted_evaluators=trusted_evaluators,
             authority_policy=authority_policy,
+            tenant_id=settings.tenant_id,
             approval_max_ttl_seconds=approval_max_ttl_from_env(env),
             approval_require_review=approval_require_review_from_env(
                 env, has_authority_policy=authority_policy is not None),

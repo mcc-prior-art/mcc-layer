@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from gateway.governance_api import mount_approval_routes, mount_mandate_routes
 from gateway.governance_service import GovernanceService
 from gateway.trust import TrustSet
+from tests._agent_credentials import registry, shared_tenant_key
 from mcc_core import (
     ApprovalConfigError,
     ApprovalReviewError,
@@ -42,7 +43,10 @@ from mcc_core import (
 
 run = asyncio.run
 POLICY = "sha256:p"
+# V05 (part 2): approvals are requested and executed with agent/x's own
+# registered credential; the mount's shared tenant key grants no identity.
 AGENT = {"x-api-key": "agent-key"}
+AGENT_CREDS = registry("pilot", {"agent/x": "agent-key"})
 OP = {"x-operator-key": "op-key"}
 PAYMENT = {"source": "acct-1", "beneficiary_id": "attacker-acct",
            "amount": 1000000.0, "currency": "EUR"}
@@ -77,8 +81,10 @@ class Stack:
             coordinator=coord, trust_set=trust, revocation_registry=revocation,
             approvals=self.approvals, upstream=upstream, policy_hash=POLICY)
         app = FastAPI()
-        mount_mandate_routes(app, svc, api_key="agent-key", operator_key="op-key")
-        mount_approval_routes(app, svc, api_key="agent-key", operator_key="op-key")
+        mount_mandate_routes(app, svc, api_key=shared_tenant_key("agent-key"),
+                             operator_key="op-key", agent_credentials=AGENT_CREDS)
+        mount_approval_routes(app, svc, api_key=shared_tenant_key("agent-key"),
+                             operator_key="op-key", agent_credentials=AGENT_CREDS)
         self.http = TestClient(app)
 
     def create(self, **kw):
