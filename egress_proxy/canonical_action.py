@@ -27,7 +27,7 @@ from __future__ import annotations
 import base64
 import json
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from mcc_core import hash_payload, sha256_hex
 
@@ -205,6 +205,11 @@ def reconstruct_request(action: Dict[str, Any]) -> Tuple[str, str, Dict[str, str
     token's payload-hash binds to this dict, a reconstructed request can only
     differ from the authorized one if the dict itself differs — which the gate
     would have rejected.
+
+    The canonical query holds DECODED pairs, so it is percent-encoded again
+    here: a value containing ``&``, ``=``, ``#``, ``+`` or ``%`` stays one value.
+    The rebuilt URL must canonicalize back to exactly the authorized
+    destination and query; anything else raises before any connection.
     """
     scheme = action["scheme"]
     host = action["host"]
@@ -212,10 +217,12 @@ def reconstruct_request(action: Dict[str, Any]) -> Tuple[str, str, Dict[str, str
     path = action.get("path") or "/"
     netloc = host if port == DEFAULT_PORTS.get(scheme) else f"{host}:{port}"
     query = action.get("query") or []
-    qs = "&".join(f"{k}={v}" for k, v in query)
+    qs = urlencode([(k, v) for k, v in query], quote_via=quote, safe="")
     url = f"{scheme}://{netloc}{path}"
     if qs:
         url = f"{url}?{qs}"
+    if _normalize_url(url) != (scheme, host, port, path, [list(p) for p in query]):
+        raise CanonicalActionError("rebuilt URL does not match the authorized action")
     headers = {name: value for name, value in (action.get("headers") or [])}
 
     kind = action.get("body_kind", "empty")

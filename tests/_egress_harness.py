@@ -106,6 +106,7 @@ class EgressHarness:
             # Echo received headers in the RESPONSE only (not in ``seen``), so
             # credential-injection tests can observe what the executor sent.
             return {"upstream_reached": True, "path": path, "received": body,
+                    "query": [list(p) for p in request.query_params.multi_items()],
                     "headers": {k.lower(): v for k, v in request.headers.items()}}
 
         threading.Thread(
