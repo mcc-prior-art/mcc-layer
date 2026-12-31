@@ -6,6 +6,7 @@ import { type ProposalIdentity, buildProposal } from "../src/schemas.js";
 import { createGovernedNotificationTool } from "../src/tools/governed-notification.js";
 import {
   API_KEY,
+  EVALUATOR_PORTS,
   GATEWAY_URL,
   OPERATOR_KEY,
   QUORUM_URL,
@@ -186,9 +187,15 @@ interface Sent {
   init: RequestInit;
 }
 
-function signingClient(principal: string, sent: Sent[] = [], operatorKey?: string): MccClient {
+function signingClient(
+  principal: string,
+  sent: Sent[] = [],
+  operatorKey?: string,
+  reachable: (url: string) => boolean = () => true,
+): MccClient {
   const { gatewayUrl, quorumUrl, signing } = agentEnv(signingAgentEnv(principal));
   const fetchImpl: typeof fetch = (url, init) => {
+    if (!reachable(String(url))) return Promise.reject(new Error("unreachable"));
     sent.push({ url: String(url), init: init ?? {} });
     return fetch(url, init);
   };
@@ -220,7 +227,12 @@ describe.skipIf(SKIP_INTEGRATION)("an agent that signs its requests (real MCC ga
     expect(clamped.status).toBe("EXECUTED");
     expect(clamped.finalPayload?.priority).toBe(3);
 
-    expect(sent.length).toBeGreaterThan(8);
+    const votes = sent.filter((s) => s.url.endsWith("/vote"));
+    expect(new Set(votes.map((s) => s.url)).size).toBe(3);
+    expect(votes.length).toBe(6);
+    // A vote request to one evaluator is nothing to another.
+    const other = { url: String(votes[1]?.url), init: votes[0]?.init ?? {} };
+    expect((await resend(other)).detail).toBe("AGENT_SIGNATURE_WRONG_AUDIENCE");
     for (const request of sent) {
       expect(new Headers(request.init.headers).has("x-api-key")).toBe(false);
       expect(await resend(request)).toEqual({ status: 401, detail: "AGENT_SIGNATURE_REPLAYED" });
@@ -240,6 +252,17 @@ describe.skipIf(SKIP_INTEGRATION)("an agent that signs its requests (real MCC ga
       status: 401,
       detail: "AGENT_SIGNATURE_REPLAYED",
     });
+  });
+
+  it("two of three evaluators are not enough where three are required", async () => {
+    const down = (url: string) => !url.includes(`:${EVALUATOR_PORTS[2]}/`);
+    const out = await signingClient("agent/notify-bot", [], undefined, down).governNotification(
+      propose({ correlationId: "corr-sig-two" }),
+      "corr-sig-two",
+    );
+    expect(out.verdict).toBe("ALLOW");
+    expect(out.status).toBe("BLOCKED");
+    expect(out.executed).toBe(false);
   });
 
   it("DENY executes nothing", async () => {

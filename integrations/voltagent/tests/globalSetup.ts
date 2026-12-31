@@ -9,6 +9,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import {
   AGENT_DIR,
+  EVALUATOR_PORTS,
   GATEWAY_PORT,
   NOTIFY_PORT,
   QUORUM_PORT,
@@ -30,6 +31,7 @@ export async function setup(): Promise<void> {
       ...process.env,
       MCC_GATEWAY_PORT: String(GATEWAY_PORT),
       MCC_QUORUM_PORT: String(QUORUM_PORT),
+      MCC_EVALUATOR_PORTS: EVALUATOR_PORTS.join(","),
       MCC_NOTIFY_PORT: String(NOTIFY_PORT),
       MCC_TEST_AGENT_DIR: AGENT_DIR,
     },

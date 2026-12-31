@@ -75,7 +75,9 @@ AGENT_PRINCIPALS = ("agent/notify-bot", "agent/unknown", "agent/axflow-clinic")
 # the provisioner writes in the Docker pilots, one directory per agent
 # (credentialFile() in tests/_config.ts).
 AGENT_DIR = Path(os.environ.get("MCC_TEST_AGENT_DIR") or tempfile.mkdtemp(prefix="voltagent-agents-"))
-GATEWAY_AUDIENCE, QUORUM_AUDIENCE = "test-gateway", "test-quorum"
+# They talk to one evaluator per key, as in the composes; the bearer agents to one
+# quorum that holds all keys.
+GATEWAY_AUDIENCE, EVALUATOR_AUDIENCE = "test-gateway", "test-evaluator-"
 
 
 def agent_key(principal_id: str) -> str:
@@ -170,18 +172,22 @@ def main() -> int:
     # 3. Independent evaluator quorum (holds the private keys).
     # F1: the quorum votes only for an individually authenticated agent, so it
     # reads the SAME credential registry as the gateway.
-    q_settings = QuorumSettings({
-        "MCC_QUORUM_GATEWAY_URL": f"http://127.0.0.1:{gw_port}",
-        "MCC_GATEWAY_API_KEY": API_KEY,
-        "MCC_GATEWAY_TENANT_ID": TENANT_ID,
-        "MCC_AGENT_SIGNATURE_AUDIENCE": QUORUM_AUDIENCE,
-        "MCC_AGENT_CREDENTIALS_CONFIG": creds_path})
-    quorum_app = build_quorum_app(load_evaluator_keys(str(keys_dir)), q_settings)
+    def quorum_app(keys, name):
+        return build_quorum_app(keys, QuorumSettings({
+            "MCC_QUORUM_GATEWAY_URL": f"http://127.0.0.1:{gw_port}",
+            "MCC_GATEWAY_API_KEY": API_KEY,
+            "MCC_GATEWAY_TENANT_ID": TENANT_ID,
+            "MCC_AGENT_SIGNATURE_AUDIENCE": f"{EVALUATOR_AUDIENCE}{name}",
+            "MCC_AGENT_CREDENTIALS_CONFIG": creds_path}))
+    keys = load_evaluator_keys(str(keys_dir))
+    evaluator_ports = [int(p) for p in os.environ.get("MCC_EVALUATOR_PORTS", "").split(",") if p]
 
     servers = [
         DemoServer(notify_service.app, n_port),
         DemoServer(gateway_app, gw_port),
-        DemoServer(quorum_app, q_port),
+        DemoServer(quorum_app(keys, "all"), q_port),
+        *(DemoServer(quorum_app([key], n), port)
+          for n, (key, port) in enumerate(zip(keys, evaluator_ports), 1)),
     ]
     for s in servers:
         s.start()

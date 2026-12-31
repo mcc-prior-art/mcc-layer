@@ -54,9 +54,10 @@ export class RequestSigner {
   }
 }
 
-/** A signer and the names the two services it calls go by. */
+/** A signer and the names the services it calls go by. */
 export interface AgentSigning {
   signer: RequestSigner;
   gatewayAudience: string;
-  quorumAudience: string;
+  /** In the order of the evaluators' URLs. */
+  evaluatorAudiences: string[];
 }

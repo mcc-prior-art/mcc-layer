@@ -137,7 +137,7 @@ npm run demo -- "Send a confirmation to customer-123 that their order has been a
 ```bash
 # from the repository root
 scripts/compose_agents_e2e.sh docker-compose.voltagent.yml \
-    "mcc-gateway evaluator-quorum voltagent-operator" \
+    "mcc-gateway evaluator-1 evaluator-2 evaluator-3 voltagent-operator" \
     "voltagent-agent-unknown voltagent-agent"
 ```
 

@@ -73,6 +73,7 @@ export class MccAmbiguousExecutionError extends MccError {}
 
 export interface MccClientOptions {
   gatewayUrl: string;
+  /** The evaluators, separated by commas. Each one signs its own vote. */
   quorumUrl: string;
   /** The agent's bearer key, or `signing`. Exactly one of the two. */
   apiKey?: string;
@@ -96,7 +97,7 @@ interface ExecOutcome {
 
 export class MccClient {
   private readonly gatewayUrl: string;
-  private readonly quorumUrl: string;
+  private readonly evaluatorUrls: string[];
   private readonly apiKey?: string;
   private readonly signing?: AgentSigning;
   private readonly operatorKey?: string;
@@ -108,7 +109,10 @@ export class MccClient {
       throw new MccError("an MCC client needs exactly one of apiKey and signing (fail-closed)");
     }
     this.gatewayUrl = opts.gatewayUrl.replace(/\/$/, "");
-    this.quorumUrl = opts.quorumUrl.replace(/\/$/, "");
+    this.evaluatorUrls = opts.quorumUrl.split(",").map((url) => url.trim().replace(/\/$/, ""));
+    if (opts.signing && opts.signing.evaluatorAudiences.length !== this.evaluatorUrls.length) {
+      throw new MccError("every evaluator needs exactly one audience (fail-closed)");
+    }
     this.apiKey = opts.apiKey;
     this.signing = opts.signing;
     this.operatorKey = opts.operatorKey;
@@ -121,8 +125,9 @@ export class MccClient {
   /** Proof of who is asking, for exactly this request. */
   private proof(url: string, method: string, body: string): Record<string, string> {
     if (!this.signing) return { "x-api-key": this.apiKey as string };
-    const { signer, gatewayAudience, quorumAudience } = this.signing;
-    const audience = url.startsWith(`${this.gatewayUrl}/`) ? gatewayAudience : quorumAudience;
+    const { signer, gatewayAudience, evaluatorAudiences } = this.signing;
+    const evaluator = this.evaluatorUrls.findIndex((base) => url === `${base}/vote`);
+    const audience = evaluatorAudiences[evaluator] ?? gatewayAudience;
     return { [SIGNATURE_HEADER]: signer.sign(audience, method, url, body) };
   }
 
@@ -246,6 +251,23 @@ export class MccClient {
     nonce: string,
     correlationId: string,
   ): Promise<unknown[]> {
+    // One evaluator that cannot be reached does not decide: the gateway counts the
+    // votes and knows how many it needs.
+    const results = await Promise.allSettled(
+      this.evaluatorUrls.map((url) => this.collectVote(url, decision, nonce, correlationId)),
+    );
+    const failed = results.find((r) => r.status === "rejected");
+    const votes = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+    if (votes.length === 0 && failed) throw failed.reason;
+    return votes;
+  }
+
+  private async collectVote(
+    evaluatorUrl: string,
+    decision: Decision,
+    nonce: string,
+    correlationId: string,
+  ): Promise<unknown[]> {
     // The quorum independently re-evaluates against the gateway and signs votes
     // over the gateway's authoritative payload. We pass the ORIGINAL proposal
     // context (from the raw evaluate) so the quorum derives the same authoritative
@@ -271,7 +293,7 @@ export class MccClient {
       );
       body.evaluate_request = { body: evaluate, signature };
     }
-    const data = await this.request(`${this.quorumUrl}/vote`, "POST", correlationId, body);
+    const data = await this.request(`${evaluatorUrl}/vote`, "POST", correlationId, body);
     return (data.votes as unknown[]) ?? [];
   }
 
@@ -399,9 +421,9 @@ export class MccClient {
 
   // ---- readiness (a reachable process is not ready) ------------------------ //
 
-  /** True only when BOTH the gateway and the quorum report ready (HTTP 200). */
+  /** True only when the gateway and every evaluator report ready (HTTP 200). */
   async ready(): Promise<boolean> {
-    for (const base of [this.gatewayUrl, this.quorumUrl]) {
+    for (const base of [this.gatewayUrl, ...this.evaluatorUrls]) {
       try {
         const r = await this.fetchImpl(`${base}/ready`, { method: "GET" });
         if (!r.ok) return false;

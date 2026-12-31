@@ -29,7 +29,9 @@ PILOT_PROVISION_ARGS := python /app/provision_credentials.py \
 	--registry /config/agent_credentials.json --tenant-id pilot --owner 1000:1000 \
 	--agent agent/notify-bot=/creds/notify-bot --agent agent/unknown=/creds/unknown \
 	--operator operator/pilot=/creds/operator --operator-owner 10007:10007 \
-	--operator-registry /config/operator_credentials.json
+	--operator-registry /config/operator_credentials.json \
+	--evaluator /creds/evaluator-1 --evaluator /creds/evaluator-2 --evaluator /creds/evaluator-3 \
+	--consensus-trust /config/consensus_trust.json --evaluator-owner 10007:10007
 
 .PHONY: pilot-config pilot-up pilot-ready pilot-allow pilot-deny pilot-constrain \
         pilot-escalate pilot-approve pilot-rotate-agent pilot-audit-verify pilot-restart-check \
@@ -46,7 +48,7 @@ pilot-ready: ## Wait until the gateway + quorum report READY (fail-closed)
 	@echo "waiting for pilot readiness..."
 	@for i in $$(seq 1 100); do \
 	  if $(AGENT) node -e "fetch('http://mcc-gateway:8001/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null \
-	     && $(AGENT) node -e "fetch('http://evaluator-quorum:8080/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then \
+	     && $(AGENT) node -e "Promise.all([1,2,3].map(n=>fetch('http://evaluator-'+n+':8080/ready'))).then(rs=>process.exit(rs.every(r=>r.ok)?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then \
 	    echo "pilot READY"; exit 0; fi; \
 	  sleep 3; done; \
 	echo "pilot did not become ready in time"; exit 1
@@ -70,7 +72,7 @@ pilot-approve: ## Operator APPROVES (signed with the operator key, from its own 
 pilot-rotate-agent: ## Rotate one credential: make pilot-rotate-agent PRINCIPAL=agent/notify-bot (or operator/pilot)
 	@test -n "$(PRINCIPAL)" || (echo "usage: make pilot-rotate-agent PRINCIPAL=agent/..."; exit 2)
 	$(COMPOSE) run --rm agent-credentials-init $(PILOT_PROVISION_ARGS) --rotate "$(PRINCIPAL)"
-	$(COMPOSE) restart mcc-gateway evaluator-quorum
+	$(COMPOSE) restart mcc-gateway evaluator-1 evaluator-2 evaluator-3
 
 pilot-audit-verify: ## Verify the persisted cryptographic audit chain
 	$(GATEWAY) python -c "import sys; sys.path.insert(0,'/app/src'); from mcc_core import AuditLog; ok=AuditLog.verify_chain('/data/audit.jsonl'); print('audit chain valid=%s' % ok); sys.exit(0 if ok else 1)"
@@ -149,7 +151,7 @@ clinic-pilot-ready: ## Wait until the gateway + quorum report READY (fail-closed
 	@echo "waiting for AXFlow clinic pilot readiness..."
 	@for i in $$(seq 1 100); do \
 	  if $(CLINIC_AGENT) node -e "fetch('http://mcc-gateway:8001/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null \
-	     && $(CLINIC_AGENT) node -e "fetch('http://evaluator-quorum:8080/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then \
+	     && $(CLINIC_AGENT) node -e "Promise.all([1,2,3].map(n=>fetch('http://evaluator-'+n+':8080/ready'))).then(rs=>process.exit(rs.every(r=>r.ok)?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then \
 	    echo "clinic pilot READY"; exit 0; fi; \
 	  sleep 3; done; \
 	echo "clinic pilot did not become ready in time"; exit 1
