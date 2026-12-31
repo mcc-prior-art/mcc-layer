@@ -31,6 +31,9 @@ Credential registry (``MCC_AGENT_CREDENTIALS_CONFIG``, a JSON file)::
 * Fail-closed loading: a malformed file, an unknown field, a bad hash, an
   empty id, an unknown status, or a duplicate ``key_sha256`` /
   ``credential_id`` refuses to load -- never a partial registry.
+* An entry with ``"public_key"`` (base64 of a raw Ed25519 public key) instead of
+  ``key_sha256`` belongs to an agent that signs its requests. No bearer key
+  exists for it (see ``mcc_core.agent_signature``).
 
 Identity modes (``MCC_AGENT_IDENTITY_MODE``; server-side only):
 
@@ -44,13 +47,13 @@ Identity modes (``MCC_AGENT_IDENTITY_MODE``; server-side only):
   impersonation. A registered credential is still enforced exactly as in
   strict mode.
 
-What this does NOT do: it authenticates whoever presents an agent's key. It
-does not prevent use of an agent's OWN credential by someone who stole it;
-that would need proof of possession or a hardware-bound key, which is out of
-scope. Rotation and revocation are the response to a stolen key.
+What a bearer key does NOT do: it authenticates whoever presents it, so a
+stolen key is a stolen identity until it is revoked. Register the agent with a
+``public_key`` to remove that secret.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -63,7 +66,8 @@ AGENT_IDENTITY_LEGACY = "legacy-shared-key"
 AGENT_IDENTITY_MODES = (AGENT_IDENTITY_STRICT, AGENT_IDENTITY_LEGACY)
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
-_FIELDS = {"credential_id", "tenant_id", "principal_id", "key_sha256", "status"}
+_FIELDS = {"credential_id", "tenant_id", "principal_id", "status"}
+_PROOFS = {"key_sha256", "public_key"}          # exactly one of them
 _STATUSES = ("active", "revoked")
 
 
@@ -85,6 +89,29 @@ class AuthenticatedAgent:
     tenant_id: str
     principal_id: str
     credential_id: str
+
+
+def _load_public_key(value: Any, where: str) -> Any:
+    """Strict: canonical base64 of exactly 32 bytes, and not a low-order point,
+    for which signatures exist that nobody made."""
+    from .signing import public_key_from_b64
+    try:
+        raw = base64.b64decode(value, validate=True)
+        if len(raw) != 32 or base64.b64encode(raw).decode("ascii") != value:
+            raise ValueError("not canonical base64 of 32 bytes")
+        if _is_low_order(raw):
+            raise ValueError("a low-order point")
+        return public_key_from_b64(value)
+    except (TypeError, ValueError) as exc:
+        raise AgentCredentialConfigError(
+            f"{where} must be a base64 Ed25519 public key: {exc}") from exc
+
+
+def _is_low_order(raw: bytes) -> bool:
+    p = 2**255 - 19
+    y = int.from_bytes(raw, "little") & (2**255 - 1)
+    order_8 = 0x7a03ac9277fdc74ec6cc392cfa53202a0f67100d760b3cba4fd84d3d706a17c7
+    return y % p in (0, 1, p - 1, order_8, p - order_8)
 
 
 def hash_agent_key(raw_key: str) -> str:
@@ -121,37 +148,58 @@ class _Entry:
     principal_id: str
     active: bool
 
+    def resolution(self) -> "Resolution":
+        if not self.active:
+            return Resolution("AGENT_CREDENTIAL_REVOKED", None)
+        return Resolution(None, AuthenticatedAgent(self.tenant_id, self.principal_id, self.credential_id))
+
 
 class AgentCredentialRegistry:
     """Server-side credential -> (tenant, principal) resolution."""
 
     def __init__(self, entries: Optional[list] = None) -> None:
         self._by_hash: Dict[str, _Entry] = {}
-        ids = set()
+        self._signers: Dict[str, tuple] = {}         # credential_id -> (entry, public key)
+        ids, public_keys = set(), set()
         for i, raw in enumerate(entries or []):
             if not isinstance(raw, dict):
                 raise AgentCredentialConfigError(f"agents[{i}] must be an object")
-            unknown = set(raw) - _FIELDS
-            missing = _FIELDS - set(raw)
+            proofs = set(raw) & _PROOFS
+            unknown = set(raw) - _FIELDS - _PROOFS
+            missing = _FIELDS - set(raw) | (set() if proofs else {"key_sha256"})
             if unknown or missing:
                 raise AgentCredentialConfigError(
                     f"agents[{i}]: unknown fields {sorted(unknown)} / missing fields {sorted(missing)}")
+            if len(proofs) != 1:
+                raise AgentCredentialConfigError(
+                    f"agents[{i}]: key_sha256 and public_key exclude each other; a signing "
+                    "credential must not also work as a bearer key")
             for f in ("credential_id", "tenant_id", "principal_id"):
                 v = raw[f]
                 if not isinstance(v, str) or not v.strip() or v != v.strip():
                     raise AgentCredentialConfigError(f"agents[{i}].{f} must be a non-empty, unpadded string")
-            if not isinstance(raw["key_sha256"], str) or not _HEX64.fullmatch(raw["key_sha256"]):
+            if "key_sha256" in raw and (
+                    not isinstance(raw["key_sha256"], str) or not _HEX64.fullmatch(raw["key_sha256"])):
                 raise AgentCredentialConfigError(f"agents[{i}].key_sha256 must be 64 lowercase hex chars")
             if raw["status"] not in _STATUSES:
                 raise AgentCredentialConfigError(f"agents[{i}].status must be one of {_STATUSES}")
-            if raw["key_sha256"] in self._by_hash:
+            if raw.get("key_sha256") in self._by_hash:
                 raise AgentCredentialConfigError(
                     f"agents[{i}]: duplicate key_sha256 (one key may identify exactly one principal)")
             if raw["credential_id"] in ids:
                 raise AgentCredentialConfigError(f"agents[{i}]: duplicate credential_id")
             ids.add(raw["credential_id"])
-            self._by_hash[raw["key_sha256"]] = _Entry(
+            entry = _Entry(
                 raw["credential_id"], raw["tenant_id"], raw["principal_id"], raw["status"] == "active")
+            if "key_sha256" in raw:
+                self._by_hash[raw["key_sha256"]] = entry
+                continue
+            public_key = _load_public_key(raw["public_key"], f"agents[{i}].public_key")
+            if raw["public_key"] in public_keys:
+                raise AgentCredentialConfigError(
+                    f"agents[{i}]: duplicate public_key (one key may identify exactly one principal)")
+            public_keys.add(raw["public_key"])
+            self._signers[entry.credential_id] = (entry, public_key)
 
     @classmethod
     def from_config(cls, config: Any) -> "AgentCredentialRegistry":
@@ -179,14 +227,33 @@ class AgentCredentialRegistry:
         return cls.from_config(config)
 
     def __len__(self) -> int:
-        return len(self._by_hash)
+        return len(self._by_hash) + len(self._signers)
+
+    def _entries(self) -> list:
+        return [*self._by_hash.values(), *(entry for entry, _ in self._signers.values())]
+
+    def has_signing_credentials(self) -> bool:
+        return bool(self._signers)
+
+    def active_bearer_credentials(self) -> list:
+        return sorted(e.credential_id for e in self._by_hash.values() if e.active)
+
+    def public_key(self, credential_id: str) -> Any:
+        """The key a signing credential's requests verify with, or None."""
+        return self._signers.get(credential_id, (None, None))[1]
+
+    def resolve_credential_id(self, credential_id: str) -> "Resolution":
+        """The agent of a signing credential. Only for a caller that has just
+        verified a signature with :meth:`public_key`."""
+        entry = self._signers.get(credential_id, (None, None))[0]
+        return entry.resolution() if entry else Resolution("AGENT_CREDENTIAL_UNKNOWN", None)
 
     def principals_in_multiple_tenants(self) -> list:
         """F1b: principal ids registered in more than one tenant. Runtimes
         whose consensus evidence is bound to the actor but not the tenant
         (``main.py``) refuse to start with such a registry."""
         seen: Dict[str, set] = {}
-        for e in self._by_hash.values():
+        for e in self._entries():
             seen.setdefault(e.principal_id, set()).add(e.tenant_id)
         return sorted(p for p, t in seen.items() if len(t) > 1)
 
@@ -197,7 +264,7 @@ class AgentCredentialRegistry:
         if not isinstance(principal_id, str):
             return False
         return any(e.principal_id == principal_id and e.tenant_id == tenant_id
-                   for e in self._by_hash.values())
+                   for e in self._entries())
 
     def authenticate(self, presented_key: Any) -> "Resolution":
         """F1b: resolve a presented key to its registered (tenant, principal)

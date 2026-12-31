@@ -18,7 +18,7 @@ import os
 import secrets
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .agent_identity import (
@@ -31,6 +31,8 @@ from .agent_identity import (
     evaluate_identity_error,
 )
 from .governance_service import GovernanceService
+
+from mcc_core.agent_signature import install_agent_signatures, resolve_caller
 
 
 # ---------- schemas (strict: unknown fields rejected) ----------
@@ -226,14 +228,18 @@ class ChallengeCreateResponse(_Strict):
 
 # ---------- auth boundaries ----------
 
+def _is_shared_key(presented: Optional[str], api_key: str) -> bool:
+    return presented is not None and secrets.compare_digest(presented.encode(), str(api_key).encode())
+
+
 def _auth_deps(api_key: str, operator_key: Optional[str], tenant_id: str, agent_credentials=None):
-    def require_agent(x_api_key: str = Header(...)) -> str:
+    def require_agent(request: Request, x_api_key: Optional[str] = Header(default=None)) -> str:
         # Non-identity agent routes: the mount's shared tenant key, or any
         # registered, active per-agent credential OF THIS TENANT (V05).
-        if agent_credentials is not None and agent_credentials.resolve(
-                x_api_key, tenant_id=tenant_id).agent is not None:
+        if agent_credentials is not None and resolve_caller(
+                agent_credentials, request.scope, x_api_key, tenant_id=tenant_id).agent is not None:
             return tenant_id
-        if not secrets.compare_digest(str(x_api_key), str(api_key)):
+        if not _is_shared_key(x_api_key, api_key):
             raise HTTPException(status_code=401, detail="INVALID_API_KEY")
         # PR #105: the trusted tenant/security-domain identity for THIS
         # gateway instance's agent credential -- resolved server-side at
@@ -257,8 +263,8 @@ def _identity_dep(api_key: str, tenant_id: str, agent_credentials, mode: str):
     """V05 (part 2): authentication for IDENTITY routes (mandate execution,
     approval creation, approval execution). Returns ``(tenant_id, agent)``,
     where ``agent`` is the trusted AuthenticatedAgent resolved from a
-    registered credential -- never from the body, a mandate, or any header
-    other than X-API-Key. Fail closed:
+    registered credential, by its key or its verified request signature --
+    never from the body, a mandate, or any other header. Fail closed:
 
     * registered + active + this tenant  -> the agent
     * registered but revoked             -> 403 AGENT_CREDENTIAL_REVOKED
@@ -267,14 +273,14 @@ def _identity_dep(api_key: str, tenant_id: str, agent_credentials, mode: str):
       (strict); ``(tenant, None)`` only in explicit legacy-shared-key mode
     * anything else                      -> 401 INVALID_API_KEY
     """
-    def require_identity(x_api_key: str = Header(...)):
+    def require_identity(request: Request, x_api_key: Optional[str] = Header(default=None)):
         if agent_credentials is not None:
-            res = agent_credentials.resolve(x_api_key, tenant_id=tenant_id)
+            res = resolve_caller(agent_credentials, request.scope, x_api_key, tenant_id=tenant_id)
             if res.agent is not None:
                 return tenant_id, res.agent
             if res.error in ("AGENT_CREDENTIAL_REVOKED", "AGENT_CREDENTIAL_WRONG_TENANT"):
                 raise HTTPException(status_code=403, detail=res.error)
-        if secrets.compare_digest(str(x_api_key), str(api_key)):
+        if _is_shared_key(x_api_key, api_key):
             if mode == AGENT_IDENTITY_LEGACY:
                 return tenant_id, None
             raise HTTPException(status_code=403, detail=(
@@ -291,14 +297,14 @@ def evaluate_caller_dep(api_key: str, tenant_id: str, agent_credentials):
     active credential of this tenant, or ``(tenant_id, None)`` for the
     mount's shared tenant (service) key. A revoked / other-tenant credential
     is 403; anything else 401. Pair with :func:`enforce_evaluate_identity`."""
-    def evaluate_caller(x_api_key: str = Header(...)):
+    def evaluate_caller(request: Request, x_api_key: Optional[str] = Header(default=None)):
         if agent_credentials is not None:
-            res = agent_credentials.resolve(x_api_key, tenant_id=tenant_id)
+            res = resolve_caller(agent_credentials, request.scope, x_api_key, tenant_id=tenant_id)
             if res.agent is not None:
                 return tenant_id, res.agent
             if res.error in ("AGENT_CREDENTIAL_REVOKED", "AGENT_CREDENTIAL_WRONG_TENANT"):
                 raise HTTPException(status_code=403, detail=res.error)
-        if secrets.compare_digest(str(x_api_key), str(api_key)):
+        if _is_shared_key(x_api_key, api_key):
             return tenant_id, None
         raise HTTPException(status_code=401, detail="INVALID_API_KEY")
 
@@ -316,7 +322,7 @@ def enforce_evaluate_identity(caller, *, identity, actor_id, mode, agent_credent
         raise HTTPException(status_code=403, detail=err)
 
 
-def _mount_identity(service, api_key, tenant_id, agent_credentials):
+def _mount_identity(app, service, api_key, tenant_id, agent_credentials):
     registry = agent_credentials if agent_credentials is not None else getattr(
         service, "agent_credentials", None)
     mode = getattr(service, "agent_identity_mode", AGENT_IDENTITY_STRICT)
@@ -327,13 +333,14 @@ def _mount_identity(service, api_key, tenant_id, agent_credentials):
         raise AgentCredentialConfigError(
             "the mount's shared tenant key is also registered as a per-agent credential; "
             "give each agent its own key")
+    install_agent_signatures(app, registry)
     return registry, _identity_dep(api_key, tenant_id, registry, mode)
 
 
 def mount_mandate_routes(app: FastAPI, service: GovernanceService, *, api_key: str,
                          operator_key: Optional[str], tenant_id: str = "pilot",
                          agent_credentials=None) -> None:
-    registry, require_identity = _mount_identity(service, api_key, tenant_id, agent_credentials)
+    registry, require_identity = _mount_identity(app, service, api_key, tenant_id, agent_credentials)
     require_agent, require_operator = _auth_deps(api_key, operator_key, tenant_id, registry)
 
     @app.post("/mandates/verify", response_model=MandateVerifyResponse)
@@ -388,7 +395,7 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
     """ESCALATE approval endpoints. Operators approve/deny/invalidate; agents
     create requests and execute the approved single-use mandate. Human approval
     never executes — it only mints bounded authority."""
-    registry, require_identity = _mount_identity(service, api_key, tenant_id, agent_credentials)
+    registry, require_identity = _mount_identity(app, service, api_key, tenant_id, agent_credentials)
     require_agent, require_operator = _auth_deps(api_key, operator_key, tenant_id, registry)
 
     @app.post("/approvals", response_model=ApprovalCreateResponse)
@@ -517,7 +524,7 @@ def mount_consensus_routes(app: FastAPI, service: GovernanceService, *, api_key:
     identity here (403 AGENT_IDENTITY_REQUIRED in strict mode). Before F1 any
     tenant key could name any ``actor`` and execute under consensus as that
     agent (verified on PR #135 head 2761f4f)."""
-    _registry, require_identity = _mount_identity(service, api_key, tenant_id, agent_credentials)
+    _registry, require_identity = _mount_identity(app, service, api_key, tenant_id, agent_credentials)
 
     @app.post("/consensus/challenge", response_model=ChallengeCreateResponse)
     async def create_challenge(req: ChallengeCreateRequest, ident=Depends(require_identity)):

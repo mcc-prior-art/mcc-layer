@@ -67,8 +67,8 @@ idempotency key.
 
 ## What this does NOT prevent
 
-- **Theft of an agent's own credential.** Whoever presents agent A's key *is*
-  A to the gateway. This contract authenticates credentials; it is not proof
+- **Theft of an agent's own bearer key.** Unless the agent signs its requests
+  (*Signed requests*), whoever presents agent A's key *is* A to the gateway. This contract authenticates credentials; it is not proof
   of possession, and it is not hardware-bound. The response to a leaked key
   is rotation and revocation (below). Deployments must deliver each key only
   to its own agent (see *Credential distribution*).
@@ -99,6 +99,64 @@ partial registry:
 - a `status` other than `active`/`revoked`;
 - a duplicate `key_sha256`, i.e. one key for two principals;
 - a duplicate `credential_id`.
+
+## Signed requests (no bearer key)
+
+A bearer key identifies whoever presents it, so a copy from a log, a proxy or an
+environment dump is the agent's identity. An agent registered with a
+`public_key` has no such secret: it signs every request, and the server holds
+only the public half.
+
+```bash
+python scripts/generate_signing_key.py agent.pem      # on the agent's host; prints the public key
+python scripts/generate_agent_credential.py --config secrets/agents.json \
+    --tenant-id pilot --principal-id agent/payments-bot --public-key <base64>
+```
+
+```python
+from mcc_client import MCCClient
+from mcc_client.request_signing import RequestSigner
+signer = RequestSigner.from_pem_file("agent.pem", credential_id="cred-…", audience="gateway-prod")
+client = MCCClient(url, request_signer=signer)
+```
+
+`RequestSigner(sign=…)` takes any function that signs bytes, so the key can stay
+in a sidecar, TPM or KMS.
+
+| Setting | Meaning |
+|---|---|
+| `MCC_AGENT_SIGNATURE_AUDIENCE` | Name of this deployment. Required once a signing agent is registered. Use a different one per service, so that a request to one is worthless at another. |
+| `MCC_REQUIRE_SIGNED_AGENTS=true` | Refuses to start while any active registered agent has a bearer key. |
+
+**What is signed** (header `MCC-Agent-Signature`, format in
+`mcc_core/agent_signature.py`): credential id, audience, method, path and query,
+SHA-256 of the body, issue time, expiry (at most 60 s) and a unique id. The body
+contains the action, payload, transaction, idempotency key and the mandate,
+approval or votes, so all of them are covered.
+
+**Accepted by** the gateway (mandate, approval, consensus, `/evaluate`,
+`/verify`, proposal routes), the egress proxy, `main.py` and the Pilot Execution
+API. A refusal is 401 (`AGENT_SIGNATURE_*`), or 403 for a revoked credential,
+before the application sees the request.
+
+**Replay.** Each id is claimed once in the nonce registry (`MCC_NONCE_BACKEND`).
+Several gateway instances need Redis; so does an enforcement deployment. With
+the in-memory backend a request captured less than about a minute before a
+restart could be sent again after it.
+
+**Behind a proxy** the path, query and body must arrive as the client sent them.
+
+**Migration.** Per agent: register the public key as a second credential of the
+same principal, switch the client, revoke the bearer credential. A credential is
+either signing or bearer, never both.
+
+**Not covered**
+- A compromised agent process can still sign as itself.
+- The VoltAgent TypeScript client, its evaluator quorum and the pilot composes
+  still use bearer keys. The quorum forwards the agent's key to `/evaluate`,
+  which a signature for another service cannot replace.
+- The operator key is still a bearer key.
+- Revocation still needs a restart.
 
 ## Provisioning, rotation and revocation
 
@@ -248,8 +306,8 @@ any of these is compromised:
   policy.
 
 **Also not prevented:**
-- **Theft of an agent's own credential.** The key is a bearer secret with no
-  proof of possession; the response is rotation.
+- **Theft of an agent's own bearer key**, for agents that do not sign their
+  requests. The response is rotation.
 - **Tampering with the shared ESCALATE state volume.** Agents can tamper with
   it, which can deny service (delete or alter a hand-off). It grants no
   authority: the mandate is signed for its subject and exact operation. Per-agent

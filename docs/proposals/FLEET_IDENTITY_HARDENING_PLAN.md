@@ -36,6 +36,15 @@
 > forwards a bearer credential (no mTLS / workload attestation, F4).
 > F2–F7 are not implemented. The fleet objective stays **OPEN**.
 
+> **Status update (F3, signed agent requests):** implemented for the gateway,
+> egress proxy, `main.py`, the Pilot Execution API and the Python SDK; see
+> `docs/AGENT_IDENTITY.md`, "Signed requests". Differences from section 3.A: the
+> signature covers the hash of the raw body instead of separate `operation` and
+> `authority_ref` fields, because both are in the body; and signing is chosen
+> per registered agent instead of by a deployment-wide mode. **Open:** the
+> VoltAgent client and quorum, the pilot composes. F2 and F4–F7 are not
+> implemented. The fleet objective stays **OPEN**.
+
 ## 1. Objective and threat model
 
 **Objective.** A fully compromised agent B must not acquire agent A's identity

@@ -35,7 +35,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 import httpx
 import redis.asyncio as redis
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
@@ -269,6 +269,7 @@ from mcc_core.agent_identity import (  # noqa: E402
     agent_identity_mode_from_env,
     agent_registry_from_env,
 )
+from mcc_core.agent_signature import install_agent_signatures, resolve_caller  # noqa: E402
 
 IDENTITY_MODE = agent_identity_mode_from_env(os.environ)
 AGENT_CREDENTIALS = agent_registry_from_env(os.environ)   # malformed file -> refuse to start
@@ -280,16 +281,16 @@ if AGENT_CREDENTIALS is not None and AGENT_CREDENTIALS.principals_in_multiple_te
                        "tenant; principal ids must be unique for main.py")
 
 
-def get_tenant(x_api_key: str = Header(...)) -> Dict[str, Optional[str]]:
+def get_tenant(request: Request, x_api_key: Optional[str] = Header(default=None)) -> Dict[str, Optional[str]]:
     """``{"tenant", "principal"}`` of the authenticated caller. ``principal``
     is ``None`` only for the shared key in explicit legacy mode."""
     if AGENT_CREDENTIALS is not None:
-        res = AGENT_CREDENTIALS.authenticate(x_api_key)
+        res = resolve_caller(AGENT_CREDENTIALS, request.scope, x_api_key)
         if res.agent is not None:
             return {"tenant": res.agent.tenant_id, "principal": res.agent.principal_id}
         if res.error == "AGENT_CREDENTIAL_REVOKED":
             raise HTTPException(status_code=403, detail=res.error)
-    if x_api_key == settings.api_key:
+    if x_api_key is not None and x_api_key == settings.api_key:
         if IDENTITY_MODE == AGENT_IDENTITY_LEGACY:
             return {"tenant": "demo", "principal": None}
         raise HTTPException(status_code=403, detail=(
@@ -1094,6 +1095,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+install_agent_signatures(app, AGENT_CREDENTIALS)
 
 
 # ---------- API ----------
