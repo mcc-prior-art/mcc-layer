@@ -241,6 +241,7 @@ class EgressRuntime:
             trusted_evaluators=trusted_evaluators,
             authority_policy=authority_policy,
             tenant_id=settings.tenant_id,
+            decision_audit_details=_decision_audit_details,
             approval_max_ttl_seconds=approval_max_ttl_from_env(env),
             approval_require_review=approval_require_review_from_env(
                 env, has_authority_policy=authority_policy is not None),
@@ -269,6 +270,35 @@ class EgressRuntime:
     @property
     def policy_hash(self) -> str:
         return self.client.policy_hash
+
+    def record_refused_request(self, *, actor: str, resource: Optional[str], method: str,
+                               host: Optional[str], transaction_id: Optional[str],
+                               correlation_id: str, error_code: str) -> None:
+        """Audit a request refused before any policy decision (malformed, or a
+        destination the SSRF policy rejects). The refusal stands either way."""
+        try:
+            self.client.audit.append({
+                **_destination_fields(host, method), "kind": "egress_request_refused",
+                "error_code": error_code, "actor_id": actor, "resource_id": resource,
+                "transaction_id": transaction_id, "correlation_id": correlation_id,
+                "tenant_id": self.settings.tenant_id, "policy_hash": self.policy_hash})
+        except Exception:  # noqa: BLE001
+            self.logger.error("audit write failed for a refused request | correlation_id=%s",
+                              correlation_id)
+
+
+def _destination_fields(host: Any, method: Any) -> Dict[str, Any]:
+    """Where a refused request was going. Not the path, query or body: they
+    may carry personal data and the chain is append-only. ``payload_hash``
+    binds them. Both values are caller-controlled, so they are bounded."""
+    return {"host": str(host or "")[:255], "method": str(method or "").upper()[:16]}
+
+
+def _decision_audit_details(proposed: Any, reason: str) -> Dict[str, Any]:
+    from .observability import classify_reason
+
+    return {**_destination_fields(proposed.payload.get("host"), proposed.payload.get("method")),
+            "port": proposed.payload.get("port"), "error_code": classify_reason(reason).value}
 
 
 def _policy_hash(settings: EgressSettings) -> str:

@@ -34,7 +34,7 @@ from __future__ import annotations
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -142,7 +142,12 @@ class GovernedMCCClient:
         # Approval bounds: None keeps ApprovalService's own defaults.
         approval_max_ttl_seconds: Optional[int] = None,
         approval_require_review: bool = False,
+        # Extra fields for the audit record of a decision that never reaches
+        # the coordinator: ``(proposed, reason) -> dict``. They are written to
+        # an append-only chain, so they must not carry raw request values.
+        decision_audit_details: Optional[Callable[[ProposedAction, str], Dict[str, Any]]] = None,
     ) -> None:
+        self._decision_audit_details = decision_audit_details
         self.executor = executor
         self.authority = authority or default_demo_authority()
         self.policy_hash = policy_hash
@@ -290,11 +295,7 @@ class GovernedMCCClient:
             if verdict_value == "DENY":
                 return self._blocked("DENY", proposed, decision.reason)
             if verdict_value == "ESCALATE":
-                return GovernedResult(
-                    verdict="ESCALATE", executed=False, status="BLOCKED",
-                    reason=decision.reason or "approval required",
-                    proposed_payload=dict(proposed.payload), action=proposed.action,
-                    correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id)
+                return self._blocked("ESCALATE", proposed, decision.reason or "approval required")
 
             # ALLOW or CONSTRAIN -> issue token over the AUTHORIZED body and run
             # the one governed path. Consensus, when required, is enforced inside
@@ -316,13 +317,13 @@ class GovernedMCCClient:
                     # authority-constrained body and require a FRESH challenge +
                     # fresh consensus bound to it (see execute_constrained). The
                     # original payload is never executed.
-                    return GovernedResult(
+                    return self._recorded(proposed, GovernedResult(
                         verdict="CONSTRAIN", executed=False, status="RECONSENSUS_REQUIRED",
                         reason=("authority constrained the request; the original consensus does "
                                 "not authorize the constrained body — fresh consensus required"),
                         proposed_payload=dict(proposed.payload), action=proposed.action,
                         authorized_payload=dict(forward), applied_changes=list(decision.applied_changes or []),
-                        correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id)
+                        correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id))
                 token = self._issue_token(proposed, verdict, forward, decision.constraints,
                                           nonce=challenge.nonce, challenge_id=challenge.challenge_id)
                 result = await self._enforce(token, proposed.action, forward, proposed,
@@ -371,13 +372,13 @@ class GovernedMCCClient:
             if self.consensus_required:
                 if challenge is None or not votes:
                     # An approved ESCALATE still cannot execute without consensus.
-                    return GovernedResult(
+                    return self._recorded(proposed, GovernedResult(
                         verdict="ESCALATE", executed=False, status="BLOCKED",
                         reason=("consensus required: approved ESCALATE still needs a gateway "
                                 "challenge and N-of-M votes; fail-closed"),
                         proposed_payload=dict(proposed.payload), action=proposed.action,
                         correlation_id=proposed.correlation_id,
-                        transaction_id=proposed.transaction_id, approval_request_id=approval_id)
+                        transaction_id=proposed.transaction_id, approval_request_id=approval_id))
                 token = self._issue_token(
                     proposed, Verdict.ALLOW, forward, {}, approval_id=approval_id,
                     nonce=challenge.nonce, challenge_id=challenge.challenge_id)
@@ -486,12 +487,48 @@ class GovernedMCCClient:
             transaction_id=proposed.transaction_id,
         )
 
-    @staticmethod
-    def _blocked(verdict, proposed, reason) -> GovernedResult:
-        return GovernedResult(
+    def _blocked(self, verdict, proposed, reason) -> GovernedResult:
+        return self._recorded(proposed, GovernedResult(
             verdict=verdict, executed=False, status="BLOCKED", reason=reason,
             proposed_payload=dict(proposed.payload), action=proposed.action,
-            correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id)
+            correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id))
+
+    def _recorded(self, proposed: ProposedAction, result: GovernedResult) -> GovernedResult:
+        """Append the audit record of a decision made BEFORE the coordinator
+        (which records its own). Only identifiers and the payload hash are
+        written: ``result.reason`` may quote request values, and the chain is
+        append-only, so it is left out.
+
+        If the record cannot be written, a refusal stays a refusal. An
+        ESCALATE or CONSTRAIN, which would let the operation continue, becomes
+        a non-executing ERROR."""
+        try:
+            try:
+                payload_hash = hash_payload(proposed.payload)
+            except Exception:  # noqa: BLE001 - an unhashable payload is still recorded
+                payload_hash = None
+            details = (self._decision_audit_details(proposed, result.reason)
+                       if self._decision_audit_details else {})
+            entry = self.audit.append({
+                **details,
+                "kind": "decision_not_executed", "decision": result.verdict,
+                "status": result.status, "action": proposed.action,
+                "actor_id": proposed.actor, "resource_id": proposed.resource,
+                "transaction_id": proposed.transaction_id,
+                "idempotency_key": proposed.idempotency_key,
+                "correlation_id": proposed.correlation_id,
+                "approval_id": result.approval_request_id,
+                "tenant_id": self.tenant_id, "payload_hash": payload_hash,
+                "policy_hash": self.policy_hash})
+            return replace(result, audit_ref=entry["hash"])
+        except Exception:  # noqa: BLE001
+            if result.verdict not in ("ESCALATE", "CONSTRAIN"):
+                return result
+            return GovernedResult(
+                verdict="ERROR", executed=False, status="BLOCKED",
+                reason="decision audit failed; fail-closed",
+                proposed_payload=dict(proposed.payload), action=proposed.action,
+                correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id)
 
 
 class OperatorConsole:

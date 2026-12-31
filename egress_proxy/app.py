@@ -165,6 +165,10 @@ class EgressService:
             action = self._canonical(req)
         except (CanonicalActionError, SSRFError) as exc:
             code = ErrorCode.SSRF_DENIED if isinstance(exc, SSRFError) else ErrorCode.INVALID_REQUEST
+            self.rt.record_refused_request(
+                actor=req.actor, resource=req.resource, method=req.method, host=_host_of(req.url),
+                transaction_id=req.transaction_id, correlation_id=correlation_id,
+                error_code=code.value)
             return self._resp(Outcome.INVALID_REQUEST, reason=safe_message(code),
                               error_code=code, correlation_id=correlation_id), 400
 

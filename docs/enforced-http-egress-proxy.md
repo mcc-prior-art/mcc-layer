@@ -215,6 +215,30 @@ DNS-rebinding window):
 
 -----
 
+## What the audit chain records
+
+| Event | `kind` |
+|---|---|
+| Decision that executes nothing: policy `DENY`, `ESCALATE`, `CONSTRAIN` awaiting fresh consensus, missing consensus, runtime error | `decision_not_executed` |
+| Refused before policy: malformed action, destination rejected by the SSRF policy | `egress_request_refused` |
+| Refused by the EnforcementCoordinator (token, nonce, consensus, approval, idempotency, velocity) | the coordinator's own records |
+| About to execute / executed | `pre_actuation`, then the coordinator's outcome and `egress_execution` |
+
+The first two carry the actor, resource and operation ids, host, method, a
+stable error code and the policy hash; the first also carries the payload hash.
+They contain **no path, query, header or body value**, because the chain cannot
+be erased. Ids are written as the caller sent them: do not put personal data in
+them.
+
+If the record cannot be written, a refusal stays a refusal, and an `ESCALATE` or
+`CONSTRAIN` becomes a 503 without an approval request or a new challenge.
+
+Not recorded: requests refused before a proposal exists (missing or wrong
+credential, `actor` not the authenticated principal, schema errors), and the
+`CONSENSUS_REQUIRED` answer, which is a challenge and not a decision.
+
+-----
+
 ## Docker network model — what is and isn't enforced
 
 `deploy/pilot/docker-compose.yml` separates three networks:
