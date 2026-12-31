@@ -538,9 +538,10 @@ class RevocationConfigError(Exception):
     """Raised when the revocation backend is misconfigured (fail-closed start)."""
 
 
-def revocation_registry_from_env(env: Optional[Mapping[str, str]] = None):
+def revocation_registry_from_env(env: Optional[Mapping[str, str]] = None, *, name: str = "revoked"):
     """``MCC_REVOCATION_BACKEND`` = ``memory`` (default) or ``redis`` (requires
-    ``MCC_REDIS_URL``). No silent fallback from redis to in-memory.
+    ``MCC_REDIS_URL``). No silent fallback from redis to in-memory. ``name`` is
+    the list: revoked mandates unless given.
 
     ``MCC_DEPLOYMENT_MODE=enforcement`` additionally refuses ``memory`` —
     explicit or default — with the same ``RevocationConfigError``, never a
@@ -573,7 +574,7 @@ def revocation_registry_from_env(env: Optional[Mapping[str, str]] = None):
                 "MCC_REVOCATION_BACKEND=redis requires MCC_REDIS_URL; refusing to "
                 f"fall back to in-memory revocation ({exc})"
             )
-        return RedisRevocationRegistry(client, key=redis_keys.singleton_key("revoked", env))
+        return RedisRevocationRegistry(client, key=redis_keys.singleton_key(name, env))
     raise RevocationConfigError(
         f"unknown MCC_REVOCATION_BACKEND={backend!r}; expected 'memory' or 'redis'"
     )

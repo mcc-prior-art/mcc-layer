@@ -18,7 +18,7 @@ External AI Agent
 > **Proposal is not permission.**
 
 The SDK is a **client, not a policy engine**. It creates no decisions locally,
-signs nothing, bypasses neither the gateway nor the execution gate, calls no
+signs no decision, bypasses neither the gateway nor the execution gate, calls no
 external target directly, exposes no raw executor, and never treats a network
 success as governance approval.
 
@@ -42,7 +42,7 @@ from mcc_client import MCCClient
 
 client = MCCClient(
     base_url="http://localhost:8001",  # your MCC gateway
-    api_key="…",                       # agent X-API-Key
+    api_key="…",                       # agent X-API-Key, or request_signer=… (docs/AGENT_IDENTITY.md)
     operator_key="…",                  # optional; only for approve/deny (operator)
     timeout=10.0,
     max_safe_retries=2,                # applies ONLY to safe, pre-execution requests

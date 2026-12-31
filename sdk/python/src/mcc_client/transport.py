@@ -23,6 +23,7 @@ from .exceptions import (
     MCCTimeoutError,
     MCCTransportError,
 )
+from .request_signing import RequestSigner
 
 CORRELATION_HEADER = "X-MCC-Correlation-Id"
 
@@ -39,9 +40,13 @@ class Transport:
         timeout: float = 10.0,
         max_safe_retries: int = 2,
         client: Optional[httpx.Client] = None,
+        request_signer: Optional[RequestSigner] = None,
     ) -> None:
         if not base_url:
             raise ValueError("base_url is required")
+        if api_key and request_signer:
+            raise ValueError("use either api_key or request_signer, not both")
+        self._signer = request_signer
         self.base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._operator_key = operator_key
@@ -107,8 +112,13 @@ class Transport:
         last_exc: Optional[Exception] = None
         for i in range(attempts):
             try:
-                resp = self._client.request(method, url, headers=headers, json=json,
-                                            params=params, timeout=self._timeout)
+                if self._signer is None:
+                    resp = self._client.request(method, url, headers=headers, json=json,
+                                                params=params, timeout=self._timeout)
+                else:                       # signed anew on every attempt: each works once
+                    resp = self._client.send(self._signer.sign_httpx(self._client.build_request(
+                        method, url, headers=headers, json=json, params=params,
+                        timeout=self._timeout)))
             except httpx.TimeoutException:
                 # Only side-effect-free requests may retry a timeout.
                 last_exc = MCCTimeoutError(f"{method} {path} timed out")

@@ -15,7 +15,7 @@ import os
 import time
 from typing import Any, Dict, Optional, Tuple
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 
 from mcc_core import RUNTIME_VERSION, ApprovalRequestLimitError
 from mcc_core.deployment_mode import is_enforcement_mode
@@ -424,18 +424,20 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
         agent_registry_from_env,
         principal_binding_error,
     )
+    from mcc_core.agent_signature import install_agent_auth, resolve_caller
     identity_mode = agent_identity_mode_from_env(env)
     agent_credentials = agent_registry_from_env(env)
     egress_tenant = cfg.tenant_id
+    install_agent_auth(application, agent_credentials, env=env)
 
-    def require_api_key(x_api_key: str = Header(...)):
+    def require_api_key(request: Request, x_api_key: Optional[str] = Header(default=None)):
         if agent_credentials is not None:
-            res = agent_credentials.resolve(x_api_key, tenant_id=egress_tenant)
+            res = resolve_caller(agent_credentials, request.scope, x_api_key, tenant_id=egress_tenant)
             if res.agent is not None:
                 return res.agent
             if res.error in ("AGENT_CREDENTIAL_REVOKED", "AGENT_CREDENTIAL_WRONG_TENANT"):
                 raise HTTPException(status_code=403, detail=res.error)
-        if x_api_key == cfg.api_key:
+        if x_api_key is not None and x_api_key == cfg.api_key:
             if identity_mode == AGENT_IDENTITY_LEGACY:
                 return None
             raise HTTPException(status_code=403, detail=(

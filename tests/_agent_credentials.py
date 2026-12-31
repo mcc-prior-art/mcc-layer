@@ -15,6 +15,22 @@ from __future__ import annotations
 from gateway.agent_identity import AgentCredentialRegistry, AuthenticatedAgent, hash_agent_key
 
 
+AGENT_SIGNATURE_AUDIENCE = "test-deployment"
+
+
+def signing_agent_key():
+    """The key of ``agent/signer``, the one agent of the module registry
+    (tests/conftest.py) that signs its requests. Derived, because conftest and
+    the tests are separate imports."""
+    import hashlib
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from mcc_core import SigningKey
+    return SigningKey(Ed25519PrivateKey.from_private_bytes(
+        hashlib.sha256(b"test-only: agent/signer").digest()), "module-test-signer")
+
+
 def shared_tenant_key(agent_key: str) -> str:
     """A mount-level shared tenant key distinct from every agent key."""
     return f"{agent_key}::shared-tenant-key-unused"

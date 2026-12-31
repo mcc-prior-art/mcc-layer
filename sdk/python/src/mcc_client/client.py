@@ -14,7 +14,7 @@ The model proposes. MCC decides. The gate enforces. The audit chain records.
 Proposal is not permission.
 
 The SDK is a *client*, not a policy engine: it creates no decisions locally,
-signs nothing, bypasses neither the gateway nor the execution gate, calls no
+signs no decision, bypasses neither the gateway nor the execution gate, calls no
 external target directly, and never treats a network success as approval.
 Execution is always an explicit, separate call and only ever goes to a governed
 endpoint with the authoritative (server-decided) payload.
@@ -44,6 +44,7 @@ from .models import (
     Payload,
     Verdict,
 )
+from .request_signing import RequestSigner
 from .transport import Transport
 
 Authorization = Union[ApprovalAuthorization, MandateAuthorization, ConsensusAuthorization]
@@ -63,10 +64,13 @@ class MCCClient:
         timeout: float = 10.0,
         max_safe_retries: int = 2,
         transport: Optional[Transport] = None,
+        request_signer: Optional[RequestSigner] = None,
     ) -> None:
+        if transport is not None and request_signer is not None:
+            raise ValueError("give the request_signer to the transport")
         self._t = transport or Transport(
             base_url, api_key=api_key, operator_key=operator_key,
-            timeout=timeout, max_safe_retries=max_safe_retries)
+            timeout=timeout, max_safe_retries=max_safe_retries, request_signer=request_signer)
 
     def close(self) -> None:
         self._t.close()
