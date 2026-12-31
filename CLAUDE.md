@@ -349,7 +349,7 @@ mcc-layer/
 │   ├── credentials.py         ← governed credential references: scope binding, in-memory/env providers, typed redacted material; secrets resolved only in the executor
 │   ├── executor.py            ← HTTPEgressExecutor: the ONLY outbound call (verified token; HTTPS-only; pinned TLS; per-hop credential resolution + mTLS; safe redirects; redacted audit)
 │   ├── runtime.py             ← embeds GovernedMCCClient (egress AuthorityModel + registries-from-env); no decision logic
-│   ├── observability.py       ← instrumentation only (never decides): correlation ids, stable ErrorCode taxonomy + safe messages, redacted structured events, bounded-cardinality Prometheus Metrics (isolated registry), optional/no-op OTel span (export failures swallowed+counted)
+│   ├── observability.py       ← instrumentation only (never decides; the audit records of non-executed decisions come from GovernedMCCClient._recorded + EgressRuntime.record_refused_request): correlation ids, stable ErrorCode taxonomy + safe messages, redacted structured events, bounded-cardinality Prometheus Metrics (isolated registry), optional/no-op OTel span (export failures swallowed+counted)
 │   ├── app.py /livez /metrics ← liveness (process-only) + Prometheus /metrics; /ready validates Redis+audit-durable+consensus+credential provider (fail-closed 503); X-MCC-Correlation-Id propagated
 │   ├── config.py / models.py  ← EgressSettings (trusted config) + strict request/response schemas (HTTPExecuteResponse.error_code = stable ErrorCode)
 ├── deploy/
@@ -522,6 +522,7 @@ mcc-layer/
     ├── _egress_harness.py     ← egress test harness: live upstream + evaluator pool + build_app driver
     ├── _tls_harness.py        ← deterministic local CA + cert minter + HTTPS server runner (offline TLS tests)
     ├── test_egress_canonical.py ← canonicalization/hash binding: equivalence-stable, tamper-sensitive, clamp re-canonicalizes; rebuilt URL carries exactly the signed query (encoded &, =, #, +, %, CR/LF)
+    ├── test_egress_decision_audit.py ← every egress decision that executes nothing (DENY, ESCALATE, CONSTRAIN awaiting consensus, SSRF/malformed refusal) is one audit record without raw path/query/header/body values; unwritable log: DENY stays DENY, ESCALATE opens no approval; executed and coordinator-refused requests are not double-recorded
     ├── test_egress_ssrf.py    ← SSRF: loopback/private/link-local/multicast/IPv6/CGNAT/metadata/rebinding/creds/scheme/port fail-closed
     ├── test_egress_https.py   ← HTTPS: valid TLS executes; expired/self-signed/untrusted/wrong-host rejected; HTTP rejected; peer-IP pin; mixed DNS
     ├── test_egress_redirects.py ← redirects: downgrade/private/creds/loop/max rejected; cross-origin sensitive-header stripping
