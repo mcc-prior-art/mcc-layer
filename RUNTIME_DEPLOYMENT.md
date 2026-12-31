@@ -150,10 +150,10 @@ With `MCC_DEPLOYMENT_MODE=enforcement` each service refuses to start when:
 | all three | an API key that is empty, published in this repository (`demo-key`, `agent-key`, …), a `change-me…` placeholder, or shorter than 16 characters; no persistent signing key |
 | gateway, egress proxy | a set operator key that fails the same check or equals the agent key |
 | gateway | `MCC_GATEWAY_MODE` other than `inline`; no `MCC_APPROVER_SIGNING_KEY_PATH` |
-| gateway, egress proxy | `MCC_APPROVAL_MAX_REQUESTS=0` |
 | every service that reads them | `MCC_AGENT_IDENTITY_MODE=legacy-shared-key`; `MCC_MANDATE_TENANT_MODE=legacy-unscoped` |
 | `main.py` | `MCC_USE_OPA=false`; consensus configured with a `MCC_GOVERNANCE_BACKEND` other than `redis` |
 | egress proxy | plain HTTP allowed, or `MCC_EGRESS_ALLOW_LOOPBACK` on; `MCC_EGRESS_ALLOWED_PATHS` or `MCC_EGRESS_ALLOWED_BODY_FIELDS` not set; `MCC_EGRESS_MAX_REFUSALS=0` |
+| gateway, egress proxy | `MCC_APPROVAL_MAX_REQUESTS=0` |
 
 In this mode the gateway also ignores a per-request `mode`: every verdict is
 returned as `inline` with `enforce=true`. `reference` mode is unchanged.
