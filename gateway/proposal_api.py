@@ -147,6 +147,9 @@ def get_principal_dependency(tenants: Optional[Dict[str, str]] = None, agent_cre
         if agent_credentials is not None:
             res = resolve_caller(agent_credentials, request.scope, x_api_key)
             if res.agent is not None:
+                # F2: the execute route puts it in the token, so the
+                # coordinator can re-check it immediately before dispatch.
+                request.state.mcc_credential_id = res.agent.credential_id
                 return res.agent.tenant_id, res.agent.principal_id
             if res.error == "AGENT_CREDENTIAL_REVOKED":
                 raise HTTPException(status_code=403, detail=res.error)
