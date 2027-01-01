@@ -31,6 +31,7 @@ from .agent_signature import (
     _revoked,
     _target,
     agent_revocations_from_env,
+    refusal_status,
 )
 
 HEADER = "MCC-Operator-Signature"
@@ -79,8 +80,7 @@ class OperatorAuthMiddleware:
             return None
         resolution = await self.verifier.accept(token, body)
         if resolution.agent is None:
-            status = 403 if resolution.error == "AGENT_CREDENTIAL_REVOKED" else 401
-            return await _refuse(send, status, resolution.error)
+            return await _refuse(send, refusal_status(resolution.error), resolution.error)
         if await _revoked(self.revocations, send, resolution.agent.credential_id):
             return None
         await self.app({**scope, _SCOPE_KEY: resolution.agent}, receive, send)

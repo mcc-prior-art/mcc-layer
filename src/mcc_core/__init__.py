@@ -84,6 +84,7 @@ _EXPORTS: dict[str, str] = {
     # nonce
     "InMemoryNonceRegistry": "nonce", "NonceConfigError": "nonce",
     "NonceRegistry": "nonce", "RedisNonceRegistry": "nonce",
+    "NonceStoreUnavailable": "nonce",
     "nonce_registry_from_env": "nonce",
     # deployment_mode
     "DeploymentModeConfigError": "deployment_mode",

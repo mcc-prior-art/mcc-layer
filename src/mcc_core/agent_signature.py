@@ -41,6 +41,7 @@ from urllib.parse import quote
 
 from .agent_identity import AgentCredentialConfigError, AgentCredentialRegistry, Resolution
 from .mandate import RevocationStatus, revocation_registry_from_env
+from .nonce import NonceStoreUnavailable
 from .signing import canonical_bytes, verify_token
 from .trusted_time import LocalTimeSource, TimeTrustError, TrustedTimeSource
 
@@ -114,9 +115,28 @@ class AgentRequestVerifier:
             return resolution
         # Longer than the signature can be accepted by any clock within skew.
         ttl = MAX_LIFETIME_SECONDS + 4 * CLOCK_SKEW_SECONDS
-        if not await self._nonces.consume(f"{self._use}:{token['kid']}:{token['jti']}", ttl_seconds=ttl):
+        key = f"{self._use}:{token['kid']}:{token['jti']}"
+        try:
+            consume = getattr(self._nonces, "consume_or_raise", None)
+            first = await (consume(key, ttl_seconds=ttl) if consume is not None
+                           else self._nonces.consume(key, ttl_seconds=ttl))
+        except NonceStoreUnavailable:
+            # Refused either way; say why, so an outage is not read as an attack.
+            return Resolution(SIGNATURE_STORE_UNAVAILABLE, None)
+        if not first:
             return Resolution("AGENT_SIGNATURE_REPLAYED", None)
         return resolution
+
+
+SIGNATURE_STORE_UNAVAILABLE = "AGENT_SIGNATURE_STORE_UNAVAILABLE"
+
+
+def refusal_status(error: str) -> int:
+    """HTTP status for a refused signed request: 503 when the one-time-id
+    store could not answer (retry later), 403 revoked, 401 otherwise."""
+    if error == SIGNATURE_STORE_UNAVAILABLE:
+        return 503
+    return 403 if error == "AGENT_CREDENTIAL_REVOKED" else 401
 
 
 class AgentAuthMiddleware:
@@ -155,8 +175,7 @@ class AgentAuthMiddleware:
             return None
         resolution = await self.verifier.accept(token, body)
         if resolution.agent is None:
-            status = 403 if resolution.error == "AGENT_CREDENTIAL_REVOKED" else 401
-            return await _refuse(send, status, resolution.error)
+            return await _refuse(send, refusal_status(resolution.error), resolution.error)
         if await _revoked(self.revocations, send, resolution.agent.credential_id):
             return None
         await self.app({**scope, _SCOPE_KEY: (self.registry, resolution.agent)},
