@@ -458,7 +458,7 @@ class SystemUnderTest:
         payload). The caller resubmits with ``constrained=True`` and a
         request body that reflects the clamp -- ``execute_constrained``
         fail-closed-refuses a body that still needs further clamping (see
-        ``examples/governed_agent/mcc_client.py``), so submitting the
+        ``src/mcc_core/governed_client.py``), so submitting the
         original over-cap body here proves nothing except that the fail-
         closed refusal itself works."""
         req = dict(first_round["_request"]) if clamped_body is None else dict(clamped_body)

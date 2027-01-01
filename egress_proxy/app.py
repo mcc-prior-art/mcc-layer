@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from mcc_core import RUNTIME_VERSION, ApprovalRequestLimitError
 from mcc_core.deployment_mode import is_enforcement_mode
 
-from examples.governed_agent.agent import Agent, ProposedAction
+from mcc_core.proposed_action import Agent, ProposedAction
 
 from .canonical_action import CanonicalActionError, action_hash, build_canonical_action
 from .config import EgressSettings
