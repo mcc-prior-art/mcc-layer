@@ -192,8 +192,10 @@ def test_missing_settings_refuse_to_start(operators_file, tmp_path):
         install(operators_file, MCC_AGENT_SIGNATURE_AUDIENCE="")
     with pytest.raises(AgentCredentialConfigError, match="cannot load"):
         install(tmp_path / "absent.json")
-    from mcc_core.nonce import NonceConfigError
-    with pytest.raises(NonceConfigError):
+    # Enforcement: the operators registry must be a signed bundle (F2), which
+    # is checked when the registry is loaded, before any other setting.
+    from mcc_core.registry_bundle import RegistryBundleError
+    with pytest.raises(RegistryBundleError, match="signed bundle"):
         install(operators_file, MCC_DEPLOYMENT_MODE="enforcement")
 
 
