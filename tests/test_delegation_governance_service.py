@@ -44,6 +44,7 @@ from mcc_core import (
     issue_delegation,
 )
 from mcc_core.mandate import RevocationStatus
+from tests._agent_credentials import agent as _trusted_agent  # noqa: E402
 
 run = asyncio.run
 ACTION = "send_payment"
@@ -119,6 +120,8 @@ class _Harness:
             purpose=PURPOSE, context=_context(), tenant_id=TENANT,
         )
         kw.update(overrides)
+        # F6: the caller is authenticated as the actor (library trust boundary).
+        kw.setdefault("agent", _trusted_agent(kw["tenant_id"], kw["actor"]))
         return await self.service.execute_with_delegation(idempotency_key=idempotency_key, **kw)
 
 

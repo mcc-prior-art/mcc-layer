@@ -67,6 +67,7 @@ from gateway.governance_service import GovernanceService
 from gateway.trust import TrustSet
 
 from tests._agent_credentials import registry as agent_registry  # noqa: E402
+from tests._agent_credentials import agent as _trusted_agent  # noqa: E402
 from tests._agent_credentials import shared_tenant_key  # noqa: E402
 
 
@@ -489,7 +490,8 @@ def test_delegation_cross_tenant_is_blocked_and_own_tenant_executes():
     def run(tenant, key):
         return asyncio.run(s.service.execute_with_delegation(
             delegation=d, actor=ACTOR, action=ACTION, resource=RESOURCE, purpose="vendor_payment",
-            context=payment(), tenant_id=tenant, idempotency_key=key))
+            context=payment(), tenant_id=tenant, idempotency_key=key,
+            agent=_trusted_agent(tenant, ACTOR)))
 
     out = run("tenant-2", "d-x")
     assert out.status == "BLOCKED" and "TENANT_MISMATCH" in out.reason, out

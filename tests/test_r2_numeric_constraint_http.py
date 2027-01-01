@@ -37,6 +37,7 @@ from fastapi.testclient import TestClient
 # its OWN registered key (tests/conftest.py module registry). main.py's
 # session_id must name that principal (agent/<session_id>).
 from tests._agent_credentials import module_headers  # noqa: E402
+from tests._agent_credentials import agent as _trusted_agent  # noqa: E402
 
 MAIN_SESSION = "test"
 MAIN_H = module_headers("agent/" + MAIN_SESSION)
@@ -550,7 +551,8 @@ class DelegationStack:
         return asyncio.run(self.service.execute_with_delegation(
             delegation=delegation or self.delegation(), actor=ACTOR, action="send_payment",
             resource=RESOURCE, purpose="vendor_payment", context=payment(amount),
-            tenant_id="tenant-1", idempotency_key=f"d-{self._n}"))
+            tenant_id="tenant-1", idempotency_key=f"d-{self._n}",
+            agent=_trusted_agent("tenant-1", ACTOR)))
 
 
 @pytest.mark.parametrize("amount", [a for _, a in INVALID_AMOUNTS], ids=INVALID_IDS)

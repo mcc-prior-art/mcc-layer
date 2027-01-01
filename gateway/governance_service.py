@@ -210,6 +210,7 @@ class GovernanceService:
         delegation_verifier: Optional[DelegationVerifier] = None,
         integrity_monitor: Optional[Any] = None,
         mandate_tenant_mode: Optional[str] = None,
+        delegation_owner_budgets: Optional[Any] = None,
         agent_identity_mode: Optional[str] = None,
     ) -> None:
         # V05: tenant isolation for signed mandates is the default. Legacy
@@ -295,6 +296,11 @@ class GovernanceService:
         # (mandate issuers), so an agent's own key, even if somehow trusted
         # for mandates, can never satisfy delegation verification.
         self.delegation_verifier = delegation_verifier
+        # F6: cumulative limits per (tenant, owner, purpose, currency), shared
+        # by every delegation of that owner (``DelegationOwnerBudgets``).
+        # None: only each delegation's own max_amount counter. Set: a
+        # delegation with no matching owner budget is refused.
+        self.delegation_owner_budgets = delegation_owner_budgets
         # P2-A3: optional fail-closed audit-integrity ISSUANCE gate (an
         # ``mcc_core.audit_integrity.AuditIntegrityMonitor``; None =
         # disabled -> unchanged pre-P2-A3 behavior for every call site).
@@ -635,6 +641,7 @@ class GovernanceService:
         headers: Optional[Dict[str, str]] = None,
         extra_auth_claims: Optional[Dict[str, Any]] = None,
         attestation: Optional[Dict[str, Any]] = None,
+        agent: Optional[AuthenticatedAgent] = None,
     ) -> ExecOutcome:
         """Execute under a signed owner-to-agent :mod:`mcc_core.delegation`,
         through the SAME one governed execution path every other authority
@@ -663,6 +670,16 @@ class GovernanceService:
         rejected = _invalid_action(action)
         if rejected is not None:
             return rejected
+        # F6 recipient binding: the authenticated principal must BE the actor
+        # (and DelegationAuthority then requires delegation subject == actor),
+        # in this tenant, before any verification, reservation or token.
+        # Before F6 ``actor`` was whatever the caller passed: anyone reaching
+        # this method with a copy of another agent's delegation could name
+        # that agent as actor.
+        identity_error = agent_identity_error(agent, tenant_id=tenant_id, actor=actor,
+                                              mode=self.agent_identity_mode)
+        if identity_error is not None:
+            return ExecOutcome("BLOCKED", identity_error, decision="DENY")
         if self.delegation_verifier is None:
             return ExecOutcome(
                 "BLOCKED", "delegation authority not configured; fail-closed", decision="DENY",
@@ -732,9 +749,29 @@ class GovernanceService:
         vel_descriptor = delegation_velocity_descriptor(
             delegation, amount=amount, currency=currency, recipient=recipient,
         )
+        owner_budget = None
+        if self.delegation_owner_budgets is not None:
+            owner_budget = self.delegation_owner_budgets.budget_for(delegation, purpose=purpose)
+            if owner_budget is None:
+                return ExecOutcome(
+                    "BLOCKED", "OWNER_BUDGET_UNDEFINED: no owner-scope budget for this "
+                    "tenant/owner/purpose/currency; fail-closed", decision="DENY")
         vel_outcome = await velocity.reserve(limit, vel_descriptor)
         if not vel_outcome.ok:
             return ExecOutcome("BLOCKED", vel_outcome.reason, decision="DENY")
+        owner_limit = owner_descriptor = owner_outcome = None
+        if owner_budget is not None:
+            # F6: the same amount also counts against the owner's shared
+            # budget. Refused there -> the delegation's own reservation is
+            # released (nothing was issued or sent).
+            owner_limit = self.delegation_owner_budgets.limit(owner_budget)
+            owner_descriptor = self.delegation_owner_budgets.descriptor(
+                delegation, purpose=purpose, amount=amount, recipient=recipient)
+            owner_outcome = await velocity.reserve(owner_limit, owner_descriptor)
+            if not owner_outcome.ok:
+                await velocity.release(limit, vel_descriptor, now=vel_outcome.now)
+                return ExecOutcome("BLOCKED", f"OWNER_BUDGET_EXCEEDED: {owner_outcome.reason}",
+                                   decision="DENY")
 
         auth_claims = dict(profile.auth_claims(canonical))
         auth_claims["delegation_id"] = decision.delegation_id
@@ -764,6 +801,8 @@ class GovernanceService:
             # VelocityOutcome.now's docstring for why a mismatched now
             # silently fails to find the event to release.
             await velocity.release(limit, vel_descriptor, now=vel_outcome.now)
+            if owner_outcome is not None:
+                await velocity.release(owner_limit, owner_descriptor, now=owner_outcome.now)
         # A durable EXECUTION_FAILED/UNKNOWN outcome deliberately does NOT
         # release the reservation: the external side effect may have
         # happened, and releasing budget here could let a genuine double-

@@ -62,6 +62,19 @@
 > running services. The ≥ 3-gateway revocation-propagation measurement of F2
 > remains open.*
 
+> **Status update (F6, 2027-01-01):** recipient binding and owner-scope
+> budgets are implemented on `GovernanceService.execute_with_delegation`. The
+> caller must be the authenticated agent and the actor (`agent=`, the same
+> strict identity check as the mandate routes), and the delegation's subject
+> must be that actor. Every payment also counts against one budget per
+> (tenant, owner, purpose, currency), set by the operator in
+> `MCC_DELEGATION_OWNER_BUDGETS_CONFIG` and shared by all of that owner's
+> delegations. A delegation with no matching budget is refused. Enforcement
+> mode with delegation enabled requires this file (`tests/test_f6_owner_scope_budgets.py`).
+> **Not done:** delegation chains, so attenuation rules stay unneeded while
+> delegation is single-level; a `/delegations/execute` HTTP route, since
+> delegation remains a library API.
+
 > **Status update (F3, VoltAgent):** the VoltAgent client, its evaluator quorum
 > and the three VoltAgent composes use signed requests. The quorum receives the
 > `/evaluate` request signed by the agent instead of the agent's key, and asks

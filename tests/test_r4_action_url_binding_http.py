@@ -42,6 +42,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from tests._agent_credentials import agent as _trusted_agent  # noqa: E402
 from mcc_core.action_name import (
     ACTION_NAME_MAX_LENGTH,
     ActionNameError,
@@ -486,7 +487,7 @@ def _delegated(s, action, key):
     return asyncio.run(s.service.execute_with_delegation(
         delegation=s.delegation(), actor=ACTOR, action=action, resource=RESOURCE,
         purpose="vendor_payment", context=payment(100.0), tenant_id="tenant-1",
-        idempotency_key=key))
+        idempotency_key=key, agent=_trusted_agent("tenant-1", ACTOR)))
 
 
 @pytest.mark.parametrize("label,action", ORIGINAL_R4 + [("absolute-http", "http://evil.example/x"),
