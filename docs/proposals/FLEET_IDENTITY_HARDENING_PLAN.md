@@ -54,6 +54,13 @@
 > (2027-01-01) on the gateway and the egress proxy: the token carries
 > `credential_id`, the coordinator asks the list immediately before dispatch
 > ownership. The signed registry bundle stays open.*
+> *The signed registry bundle is implemented (2027-01-01): Ed25519 bundles of
+> the agent and operator registries signed by the operator's provisioning key,
+> rollback refused against a high-water mark in Redis, required in enforcement
+> mode (`src/mcc_core/registry_bundle.py`, `tests/test_registry_bundle.py`). It
+> is checked at startup only; the revocation list stays the way to revoke on
+> running services. The ≥ 3-gateway revocation-propagation measurement of F2
+> remains open.*
 
 > **Status update (F3, VoltAgent):** the VoltAgent client, its evaluator quorum
 > and the three VoltAgent composes use signed requests. The quorum receives the
