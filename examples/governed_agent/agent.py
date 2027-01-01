@@ -34,6 +34,10 @@ class ProposedAction:
     # grant — MCC verifies authority independently):
     policy_ref: Optional[str] = None
     authority_context: Optional[str] = None
+    # Set by the trusted service boundary (never by the agent): the agent
+    # credential that authenticated this request. Signed into the token so the
+    # coordinator can re-check it right before dispatch. Not part of to_dict().
+    credential_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {

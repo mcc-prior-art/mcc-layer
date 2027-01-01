@@ -11,6 +11,7 @@ by the existing runtime — the proxy keeps no governance state of its own.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import secrets
 import time
@@ -110,13 +111,15 @@ class EgressService:
         return action
 
     def _propose(self, req: HTTPExecuteRequest, action: Dict[str, Any],
-                 correlation_id: str) -> ProposedAction:
-        return Agent(req.actor).propose(
+                 correlation_id: str, credential_id: Optional[str] = None) -> ProposedAction:
+        p = Agent(req.actor).propose(
             "http.request", resource=req.resource, payload=action,
             transaction_id=req.transaction_id, idempotency_key=req.idempotency_key,
             correlation_id=correlation_id)
+        return dataclasses.replace(p, credential_id=credential_id)
 
-    async def handle(self, req: HTTPExecuteRequest) -> Tuple[HTTPExecuteResponse, int]:
+    async def handle(self, req: HTTPExecuteRequest, *,
+                     credential_id: Optional[str] = None) -> Tuple[HTTPExecuteResponse, int]:
         """Correlate, dispatch through the governed path, then record bounded
         metrics + a redacted structured event. Observability never alters the
         decision: recording happens after the verdict, and any telemetry failure
@@ -135,7 +138,7 @@ class EgressService:
 
         with span("egress.request", {"mcc.correlation_id": correlation_id,
                                      "http.method": req.method}, metrics=self.metrics):
-            resp, status = await self._limited_dispatch(req, correlation_id)
+            resp, status = await self._limited_dispatch(req, correlation_id, credential_id)
 
         latency = time.monotonic() - started
         code = self._error_code_for(resp)
@@ -163,13 +166,13 @@ class EgressService:
                 return ErrorCode.INTERNAL_ERROR
         return ErrorCode.OK if resp.executed else ErrorCode.GOVERNANCE_DENY
 
-    async def _limited_dispatch(self, req: HTTPExecuteRequest,
-                                correlation_id: str) -> Tuple[HTTPExecuteResponse, int]:
+    async def _limited_dispatch(self, req: HTTPExecuteRequest, correlation_id: str,
+                                credential_id: Optional[str] = None) -> Tuple[HTTPExecuteResponse, int]:
         """``_dispatch`` under the per-principal refusal limit. ``req.actor`` is
         the authenticated principal (``principal_binding_error``)."""
         limiter = self.rt.refusal_limiter
         if limiter is None:
-            return await self._dispatch(req, correlation_id)
+            return await self._dispatch(req, correlation_id, credential_id)
         try:
             slot = await limiter.acquire(req.actor)
         except RefusalLimited as exc:
@@ -185,15 +188,15 @@ class EgressService:
             code = ErrorCode.DEPENDENCY_UNAVAILABLE
             return self._resp(Outcome.DEPENDENCY_UNAVAILABLE, reason=safe_message(code),
                               error_code=code, correlation_id=correlation_id), 503
-        resp, status = await self._dispatch(req, correlation_id)
+        resp, status = await self._dispatch(req, correlation_id, credential_id)
         # Only answers that reveal policy use up a slot: not an upstream or
         # dependency failure, and not an ESCALATE or a consensus round.
         if resp.outcome not in (Outcome.DENY, Outcome.INVALID_REQUEST):
             await limiter.release(slot)
         return resp, status
 
-    async def _dispatch(self, req: HTTPExecuteRequest,
-                        correlation_id: str) -> Tuple[HTTPExecuteResponse, int]:
+    async def _dispatch(self, req: HTTPExecuteRequest, correlation_id: str,
+                        credential_id: Optional[str] = None) -> Tuple[HTTPExecuteResponse, int]:
         try:
             action = self._canonical(req)
         except (CanonicalActionError, SSRFError) as exc:
@@ -205,7 +208,7 @@ class EgressService:
             return self._resp(Outcome.INVALID_REQUEST, reason=safe_message(code),
                               error_code=code, correlation_id=correlation_id), 400
 
-        p = self._propose(req, action, correlation_id)
+        p = self._propose(req, action, correlation_id, credential_id)
         ah = action_hash(action)
         client = self.rt.client
 
@@ -444,6 +447,10 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
     agent_credentials = agent_registry_from_env(env)
     egress_tenant = cfg.tenant_id
     install_agent_auth(application, agent_credentials, env=env)
+    # F2: the coordinator re-checks the token's agent credential before
+    # dispatch, against the same list the auth middleware asks.
+    if runtime is not None and getattr(application.state, "mcc_agent_revocations", None) is not None:
+        runtime.client.coordinator.credential_revocations = application.state.mcc_agent_revocations
     operators = install_operator_auth(
         application, operator_key=cfg.operator_api_key, agents=agent_credentials, env=env)
 
@@ -492,7 +499,8 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
             return HTTPExecuteResponse(outcome=Outcome.GOVERNANCE_UNAVAILABLE,
                                        error_code=ErrorCode.DEPENDENCY_UNAVAILABLE.value,
                                        reason=safe_message(ErrorCode.DEPENDENCY_UNAVAILABLE))
-        body, status = await service.handle(req)
+        body, status = await service.handle(
+            req, credential_id=getattr(agent, "credential_id", None))
         response.status_code = status
         if status == 429:
             # Upper bound: by then everything counted has left the window.

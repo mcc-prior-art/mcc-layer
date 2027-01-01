@@ -294,6 +294,8 @@ class GovernedMCCClient:
                      *, audit_ref: Optional[str] = None, approval_id: Optional[str] = None,
                      nonce: Optional[str] = None, challenge_id: Optional[str] = None):
         auth_claims = {"correlation_id": proposed.correlation_id}
+        if getattr(proposed, "credential_id", None):
+            auth_claims["credential_id"] = proposed.credential_id
         if approval_id:
             auth_claims["approval_id"] = approval_id
         if challenge_id:
