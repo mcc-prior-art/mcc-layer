@@ -280,14 +280,16 @@ Pilot Execution API and VoltAgent evaluator quorum that uses the same Redis name
   id revokes it on all of them.
 
 **Re-checked at dispatch (2027-01-01).** On the gateway (mandate, approval and
-consensus routes) and the egress proxy, the decision token names the agent's
+consensus routes), the egress proxy and the Pilot Execution API, the decision token names the agent's
 `credential_id` (signed claim), and the coordinator asks the same list again
 immediately before it commits dispatch ownership. A credential revoked while
 its request is already being processed is refused there: `BLOCKED`
 (`AGENT_CREDENTIAL_REVOKED`, or `AGENT_REVOCATION_UNAVAILABLE` when the list
 cannot be read), reservations released, nothing sent. Before this, such a
 request still dispatched (reproduced on `4cd7bdb`;
-`tests/test_credential_recheck_at_dispatch.py`). `main.py` dispatches nothing
+`tests/test_credential_recheck_at_dispatch.py`; the Pilot Execution API case
+was reproduced the same way). `tests/test_service_coordinator_wiring.py` fails
+if a service builds its coordinator without this check. `main.py` dispatches nothing
 itself, so it has no such check; a token it released is checked where it is
 executed.
 
