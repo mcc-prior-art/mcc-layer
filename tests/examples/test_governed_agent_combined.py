@@ -35,7 +35,7 @@ from mcc_core import (
 
 from examples.governed_agent.agent import Agent
 from examples.governed_agent.consensus_support import FAR_FUTURE, EvaluatorPool
-from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole
+from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole, default_demo_authority
 from examples.governed_agent.mock_executor import MockExecutor
 from tests._fakeredis import FakeRedis
 
@@ -43,6 +43,7 @@ run = asyncio.run
 
 
 def _client(executor, pool, *, threshold=3, **kw):
+    kw.setdefault("authority", default_demo_authority())
     return GovernedMCCClient(
         executor=executor, consensus_required=True, consensus_threshold=threshold,
         trusted_evaluators=pool.trusted_keys(), **kw)
@@ -430,7 +431,7 @@ def test_constrained_path_does_not_bypass_velocity():
 # ---- configuration: execute_constrained is consensus-only ----
 
 def test_execute_constrained_requires_consensus_mode():
-    ex = MockExecutor(); c = GovernedMCCClient(executor=ex)  # no consensus
+    ex = MockExecutor(); c = GovernedMCCClient(executor=ex, authority=default_demo_authority())  # no consensus
     p = _overcap_proposal(10000)
     r = run(c.execute_constrained(p, {"amount": 5000}, challenge=None, votes=None))
     assert not r.executed and ex.count() == 0
@@ -448,7 +449,7 @@ def test_execute_constrained_requires_consensus_mode():
 
 def _consensus_instance(executor, pool, key, challenge_registry):
     return GovernedMCCClient(
-        executor=executor, consensus_required=True, consensus_threshold=3,
+        executor=executor, authority=default_demo_authority(), consensus_required=True, consensus_threshold=3,
         trusted_evaluators=pool.trusted_keys(), signing_key=key,
         challenge_registry=challenge_registry)
 

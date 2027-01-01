@@ -15,7 +15,7 @@ import pytest
 
 from examples.governed_agent.agent import Agent
 from examples.governed_agent.consensus_support import EvaluatorPool
-from examples.governed_agent.mcc_client import GovernedMCCClient
+from examples.governed_agent.mcc_client import GovernedMCCClient, default_demo_authority
 from mcc_core import RedisNonceRegistry
 from pilot.outbound_executor import OutboundHTTPExecutor, UnauthorizedExecution
 from tests._fakeredis import DownRedis
@@ -66,7 +66,7 @@ def test_redis_unavailable_fails_closed_no_outbound():
     pool = EvaluatorPool(3)
     ex = OutboundHTTPExecutor("http://127.0.0.1:1")  # would refuse a connection anyway
     c = GovernedMCCClient(
-        executor=ex, consensus_required=True, consensus_threshold=3,
+        executor=ex, authority=default_demo_authority(), consensus_required=True, consensus_threshold=3,
         trusted_evaluators=pool.trusted_keys(),
         nonce_registry=RedisNonceRegistry(DownRedis(), namespace="x:"))
     p = Agent("agent/ops").propose("transfer_resource", resource="a", payload={"amount": 100})
