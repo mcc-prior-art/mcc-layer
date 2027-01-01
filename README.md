@@ -1,8 +1,25 @@
 # MCC-Core: Execution Governance Infrastructure
 
-**MCC-Core = Meta-Cognitive Control Core. Proposal ≠ Permission. Intelligence proposes; MCC-Core verifies signed authority; a server-controlled actuator executes.**
+MCC-Core checks whether an agent may perform **this exact operation, for this tenant, now**. The agent proposes an action. An independent authority issues a signed decision. The execution gate verifies it before a server-controlled actuator can act.
 
-**MCC-Core is not a model. It is an external authority and execution-control layer outside the model: intelligence proposes an action; MCC-Core verifies whether that action has valid authority; the execution boundary enforces the result. Proposal ≠ Permission.**
+**Proposal ≠ Permission.** A valid identity alone grants no execution authority.
+
+[Quick start](#quick-start) · [Engineering baseline](docs/MCC_CORE_2027_BASELINE.md) · [Adapter matrix](docs/interoperability/MULTI_ADAPTER_PROOF.md) · [Security status](docs/security/STATUS_ADDENDUM_2027-01-01.md)
+
+## Implementation snapshot · 1 January 2027
+
+Reviewed through [PR #186](https://github.com/mcc-prior-art/mcc-layer/pull/186) at [`e9cade11`](https://github.com/mcc-prior-art/mcc-layer/commit/e9cade1111ac9c94487491b9cb58e5a583248678). [Latest main history](https://github.com/mcc-prior-art/mcc-layer/commits/main/)
+
+| Review question | Evidence |
+| --- | --- |
+| Can a request be stopped after approval? | The gateway and egress proxy recheck the signed agent credential ID before dispatch on [covered paths](docs/MCC_CORE_2027_BASELINE.md#follow-one-operation). Work already handed off can still finish. |
+| What does CI exercise? | [175 internal attack cases blocked](redteam/README.md), with positive controls for permitted actions. The harness uses in-memory backends and a recording actuator. |
+| How does it integrate? | [NVIDIA OpenShell proposal pilot](https://github.com/mcc-prior-art/mcc-layer/pull/144) and [Microsoft Agent Framework workflow adapter](docs/interoperability/MULTI_ADAPTER_PROOF.md). |
+| What was measured? | [PR #157 sample](docs/MCC_CORE_2027_BASELINE.md#performance-evidence) with 10,000 Ed25519 identities and eight threads reached 896.49 operations/s and 19.48 ms p99, excluding network and external actuation. |
+
+This public reference implementation supports technical review and pilot evaluation. The evidence is self-administered. Independent audit and production certification are outside these claims.
+
+
 ## WHO AUTHORIZES THE AUTHORIZER?
 
 > Capability does not confer authority.  
@@ -22,11 +39,12 @@ The authority to authorize must itself be subject to independent verification, t
 **Public technical record established:** May 2026  
 **Author:** Alexandr Ponomariov / AXLOGIQ Inc.  
 **Repository:** https://github.com/mcc-prior-art/mcc-layer  
-**Version:** `v1.12.0`  
+**Historical repository tag:** `v1.12.0`  
 **Python distribution version:** `0.1.0` (`mcc-core`; single-sourced from `mcc/_version.py` — distinct from the repository version tag above)  
-**Current repository capability baseline:** through [PR #119 — Independent Authority Separation](https://github.com/mcc-prior-art/mcc-layer/pull/119)  
+\n### Historical evidence · Independent Authority Separation\n\n**Scope:** through [PR #119 — Independent Authority Separation](https://github.com/mcc-prior-art/mcc-layer/pull/119)
+
 **PR #119 exact tested HEAD:** [`b566ef06`](https://github.com/mcc-prior-art/mcc-layer/commit/b566ef06c4cfb28d1ead0be2df796a8196de69ca)  
-**Current `main` baseline commit:** [`6026f13e`](https://github.com/mcc-prior-art/mcc-layer/commit/6026f13e44434881011a215c7bb16154c18aec89)  
+**Historical `main` baseline commit:** [`6026f13e`](https://github.com/mcc-prior-art/mcc-layer/commit/6026f13e44434881011a215c7bb16154c18aec89)  
 **Baseline date:** `2026-10-04`  
 **Final evidence report:** [PR #119, comment #5979709744](https://github.com/mcc-prior-art/mcc-layer/pull/119#issuecomment-5979709744)  
 **Post-merge Runtime CI:** [run `37207626061`](https://github.com/mcc-prior-art/mcc-layer/actions/runs/37207626061) — SUCCESS  
@@ -35,9 +53,9 @@ The authority to authorize must itself be subject to independent verification, t
 **Live external target:** [`mcc-prior-art/mcc-phase2-sandbox` Issue #1](https://github.com/mcc-prior-art/mcc-phase2-sandbox/issues/1)  
 **Doctrine record:** `2026-06-02`
 
-## Current Authority-Separation Baseline
+## Authority separation at PR #119
 
-The repository's capability baseline now includes the independent authority-separation
+The October 2026 baseline documented the independent authority-separation
 closure merged through [PR #119 — Close independent-authority gap: ESCALATE
 auto-approval was agent-controlled](https://github.com/mcc-prior-art/mcc-layer/pull/119)
 (tested at exact HEAD `b566ef06`, merged into `main` at commit `6026f13e`). This closes
@@ -588,7 +606,7 @@ The distinction is not merely whether an action is acceptable under policy. MCC-
 
 This repository contains the public reference architecture, doctrine, runtime model, MCC-I infrastructure vertical, exhibit materials, and MCC-Core API Server reference direction.
 
-Current status: **Public reference architecture + minimal runnable reference implementation for local testing and technical review.**
+Current status: **Public reference architecture, runnable services, integration pilots and reproducible internal tests.**
 
 This is not a certified production system, a formally audited security product, or a government-approved solution.
 
@@ -1916,8 +1934,7 @@ grants no execution authority and never weakens fail-closed enforcement. See
 The **Multi-Adapter Interoperability Proof** exercises distinct adapter ingress
 implementations against one shared out-of-process MCC Gateway over a real HTTP
 boundary, through the same seven governance scenarios and one authorization path
-(foundation + the framework-neutral HTTP integration land first; the real framework
-adapters follow). See
+(including the optional Microsoft Agent Framework Python workflow). See
 [`docs/interoperability/MULTI_ADAPTER_PROOF.md`](docs/interoperability/MULTI_ADAPTER_PROOF.md).
 
 How MCC-Core relates to other external, deterministic pre-execution enforcement
