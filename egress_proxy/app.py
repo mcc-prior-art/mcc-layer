@@ -233,7 +233,7 @@ class EgressService:
                         Outcome.CONSENSUS_REQUIRED,
                         reason="supply N-of-M evaluator votes for this challenge",
                         error_code=ErrorCode.CONSENSUS_REQUIRED,
-                        action_hash=ah, challenge_id=ch.challenge_id, nonce=ch.nonce,
+                        action_hash=ah, challenge_id=ch.challenge_id, nonce=ch.nonce, tenant_id=ch.tenant_id,
                         correlation_id=correlation_id), 202
                 challenge = await self._reload_challenge(req.challenge_id)
                 r = await client.submit(p, challenge=challenge, votes=req.votes)
@@ -292,7 +292,7 @@ class EgressService:
                 reason=safe_message(ErrorCode.CONSTRAINT_RECONSENSUS),
                 error_code=ErrorCode.CONSTRAINT_RECONSENSUS,
                 action_hash=action_hash(constrained), correlation_id=correlation_id,
-                challenge_id=ch.challenge_id, nonce=ch.nonce,
+                challenge_id=ch.challenge_id, nonce=ch.nonce, tenant_id=ch.tenant_id,
                 constrained_action=constrained, applied_constraints=r.applied_changes), 202
 
         return self._finalize(r, correlation_id, ah)
@@ -330,7 +330,8 @@ class EgressService:
               error_code: Optional[ErrorCode] = None,
               action_hash: Optional[str] = None, audit_ref: Optional[str] = None,
               correlation_id: Optional[str] = None, challenge_id: Optional[str] = None,
-              nonce: Optional[str] = None, approval_request_id: Optional[str] = None,
+              nonce: Optional[str] = None, tenant_id: Optional[str] = None,
+              approval_request_id: Optional[str] = None,
               constrained_action: Optional[Dict[str, Any]] = None,
               applied_constraints=None, upstream_status: Optional[int] = None,
               upstream_headers=None, upstream_body: Any = None,
@@ -342,7 +343,7 @@ class EgressService:
             error_code=(error_code.value if isinstance(error_code, ErrorCode) else error_code),
             action_hash=action_hash,
             audit_ref=audit_ref, correlation_id=correlation_id, challenge_id=challenge_id,
-            nonce=nonce, approval_request_id=approval_request_id,
+            nonce=nonce, tenant_id=tenant_id, approval_request_id=approval_request_id,
             constrained_action=constrained_action, applied_constraints=applied_constraints or [],
             upstream_status=upstream_status, upstream_headers=upstream_headers,
             upstream_body=upstream_body, truncated=truncated, credential_ref=credential_ref,

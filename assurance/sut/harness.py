@@ -161,7 +161,8 @@ class SystemUnderTest:
             issue_vote(self._actuator_evaluators[i], evaluator_id=self._actuator_evaluators[i].kid,
                        verdict=verdict, action=action, payload=payload, actor=actor, not_before=0,
                        not_after=not_after, resource=resource,
-                       policy_hash=policy_hash or self._actuator_policy_hash, nonce=nonce)
+                       policy_hash=policy_hash or self._actuator_policy_hash, nonce=nonce,
+                       tenant_id=ACTUATOR_TENANT)
             for i in range(n)
         ]
 
