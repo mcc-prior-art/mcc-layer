@@ -99,6 +99,7 @@ class EnforcementCoordinator:
         integrity_monitor: Optional[Any] = None,
         bind_consensus_tenant: bool = False,
         allow_caller_time: bool = False,
+        credential_revocations: Optional[Any] = None,
     ) -> None:
         # ``enforce(now=...)`` lets the caller choose the clock every expiry is
         # judged by, so it is refused unless this is set. For isolated tests
@@ -199,6 +200,12 @@ class EnforcementCoordinator:
         # behavior exactly -- zero behavior change for every existing
         # caller/test. See ``enforce()``'s first statement.
         self.integrity_monitor = integrity_monitor
+        # F2: the shared list of revoked agent credentials (the one the auth
+        # middleware asks). A token that names an agent ``credential_id`` is
+        # checked again immediately before dispatch ownership is committed,
+        # so a credential revoked after the decision dispatches nothing.
+        # None: no re-check (callers without agent credentials).
+        self.credential_revocations = credential_revocations
         self._restored: Optional[Any] = None      # registry already given its history
         self._restoring: Dict[Any, asyncio.Lock] = {}
 
@@ -638,6 +645,26 @@ class EnforcementCoordinator:
                     self._record(kind="actuation_rejected", action=action, audit_ref=pre_ref,
                                  reason=reason)
                     return ActuationResult(ActuationStatus.BLOCKED, reason)
+
+        # F2: the agent's credential, asked again as late as possible -- still
+        # before the point of no return, so releasing is safe. REVOKED, or a
+        # list that cannot be read, dispatches nothing.
+        credential_id = (token.get("auth_claims") or {}).get("credential_id")
+        if self.credential_revocations is not None and credential_id:
+            from .mandate import RevocationStatus
+            try:
+                status = await self.credential_revocations.check(credential_id)
+            except Exception:  # noqa: BLE001 - unreadable list, fail closed
+                status = RevocationStatus.UNAVAILABLE
+            if status != RevocationStatus.ACTIVE:
+                await self._release(reserved_limits, descriptor, held, tenant_id)
+                reason = ("AGENT_CREDENTIAL_REVOKED: the agent credential was revoked before "
+                          "dispatch; fail-closed" if status == RevocationStatus.REVOKED else
+                          "AGENT_REVOCATION_UNAVAILABLE: the agent credential could not be "
+                          "checked before dispatch; fail-closed")
+                self._record(kind="actuation_rejected", action=action, audit_ref=pre_ref,
+                             reason=reason)
+                return ActuationResult(ActuationStatus.BLOCKED, reason)
 
         # (f) durably commit dispatch ownership -- THE point of no return.
         # From here on, no failure (exception, timeout, disconnect, process

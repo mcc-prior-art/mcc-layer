@@ -593,6 +593,9 @@ class GovernanceService:
         auth_claims = dict(profile.auth_claims(forward_context))
         if extra_auth_claims:
             auth_claims.update(extra_auth_claims)
+        if agent is not None:
+            # F2: the coordinator re-checks this credential right before dispatch.
+            auth_claims["credential_id"] = agent.credential_id
         if binding is not None:
             # Set LAST so nothing can override or drop it: the coordinator
             # atomically consumes this approval (single-use, state, and
@@ -1045,6 +1048,9 @@ class GovernanceService:
         auth_claims = dict(profile.auth_claims(canonical))
         auth_claims["consensus"] = result.summary()
         auth_claims.update(auth_claims_extra)
+        if agent is not None:
+            # F2: the coordinator re-checks this credential right before dispatch.
+            auth_claims["credential_id"] = agent.credential_id
         token = self.engine.issue_token(
             verdict="ALLOW", subject=actor, action=action, payload=canonical,
             transaction_id=transaction_id, idempotency_key=idempotency_key,
