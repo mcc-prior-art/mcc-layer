@@ -97,7 +97,7 @@ const { api_key: _bearer, ...IDENTITY_FIELDS } = CRED;
 const SIGNING = { ...IDENTITY_FIELDS, signing_key: pem(PAIR.privateKey) };
 const AUDIENCES = {
   MCC_AGENT_SIGNATURE_AUDIENCE: "gw",
-  MCC_QUORUM_SIGNATURE_AUDIENCE: "quorum",
+  MCC_QUORUM_SIGNATURE_AUDIENCE: "ev-1, ev-2",
 };
 
 describe("a credential that signs requests", () => {
@@ -106,7 +106,7 @@ describe("a credential that signs requests", () => {
     expect(cfg.identity.actor).toBe("agent/a");
     expect(cfg.apiKey).toBeUndefined();
     expect(cfg.signing?.gatewayAudience).toBe("gw");
-    expect(cfg.signing?.quorumAudience).toBe("quorum");
+    expect(cfg.signing?.evaluatorAudiences).toEqual(["ev-1", "ev-2"]);
     // Printing the configuration does not print the key.
     expect(inspect(cfg, { depth: 9 })).not.toContain(SIGNING.signing_key.split("\n")[1]);
   });
@@ -145,10 +145,14 @@ describe("a credential that signs requests", () => {
   });
 
   it("the client refuses to be built with both credentials, or with neither", () => {
-    const urls = { gatewayUrl: "http://g", quorumUrl: "http://q" };
+    const urls = { gatewayUrl: "http://g", quorumUrl: "http://q1,http://q2" };
     const { signing } = agentEnv({ MCC_AGENT_CREDENTIAL_FILE: credFile(SIGNING), ...AUDIENCES });
     expect(() => new MccClient(urls)).toThrow(/exactly one/);
     expect(() => new MccClient({ ...urls, apiKey: "k", signing })).toThrow(/exactly one/);
+    expect(() => new MccClient({ ...urls, signing })).not.toThrow();
+    expect(() => new MccClient({ ...urls, quorumUrl: "http://q1", signing })).toThrow(
+      /exactly one audience/,
+    );
   });
 });
 

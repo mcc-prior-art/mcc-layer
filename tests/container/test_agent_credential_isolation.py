@@ -51,6 +51,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = ROOT / "docker-compose.pilot-voltagent.yml"
 A_SVC, B_SVC = "voltagent-agent-unknown", "voltagent-agent"
+EVALUATORS = ("evaluator-1", "evaluator-2", "evaluator-3")
 A, B = "agent/unknown", "agent/notify-bot"
 REQUIRED = os.environ.get("MCC_REQUIRE_CONTAINER_TESTS") == "1"
 
@@ -102,11 +103,12 @@ const fs = require("fs");
 const crypto = require("crypto");
 const own = JSON.parse(fs.readFileSync("/run/mcc-agent/credential.json", "utf8"));
 const GW = process.env.MCC_GATEWAY_URL || "http://mcc-gateway:8001";
-const Q = process.env.MCC_QUORUM_URL || "http://evaluator-quorum:8080";
+const EVALUATORS = process.env.MCC_QUORUM_URL.split(",");
+const EVALUATOR_NAMES = process.env.MCC_QUORUM_SIGNATURE_AUDIENCE.split(",");
 function signature(method, url, raw, typ) {
   const u = new URL(url), now = Math.floor(Date.now() / 1000);
   const c = {typ: typ || "mcc-agent-request/1", kid: own.credential_id, method, target: u.pathname + u.search,
-    aud: url.startsWith(Q + "/") ? process.env.MCC_QUORUM_SIGNATURE_AUDIENCE : process.env.MCC_AGENT_SIGNATURE_AUDIENCE,
+    aud: EVALUATOR_NAMES[EVALUATORS.indexOf(u.origin)] || process.env.MCC_AGENT_SIGNATURE_AUDIENCE,
     body_sha256: "sha256:" + crypto.createHash("sha256").update(raw).digest("hex"),
     iat: now, exp: now + 30, jti: crypto.randomBytes(24).toString("base64url")};
   const canonical = (o) => Buffer.from(JSON.stringify(o, Object.keys(o).sort()));
@@ -219,10 +221,15 @@ const post = (url, body) => request("POST", url, body);
   const fc = ev.body.forward_context;
   const ch = await post(GW + "/consensus/challenge", {actor: own.principal_id, action: "send_notification",
     resource: "crm", context: fc});
-  const ask = voteBody(own.principal_id, "crm", ch.body.nonce, ctx);
-  const q = await post(Q + "/vote", ask);
+  const votes = [], statuses = [];
+  let ask;
+  for (const evaluator of EVALUATORS) {
+    ask = voteBody(own.principal_id, "crm", ch.body.nonce, ctx);
+    const q = await post(evaluator + "/vote", ask);
+    votes.push(...(q.body.votes || [])); statuses.push(q.http);
+  }
   console.log(JSON.stringify({principal: own.principal_id, corr, verdict: ev.body.decision, fc,
-    challenge: ch.body, votes: q.body.votes || [], quorum_http: q.http,
+    challenge: ch.body, votes, quorum_http: Math.max(...statuses),
     used_question: ask.evaluate_request}));
 })().catch((e) => { console.log(JSON.stringify({error: String(e)})); process.exit(1); });
 """
@@ -245,8 +252,9 @@ const execBody = (actor) => ({votes: m.votes, actor, action: "send_notification"
   const out = {own_principal: own.principal_id, target: B, attacks: []};
   out.attacks.push(await call("evaluate_as_B", GW + "/evaluate",
     {identity: B, actor_id: B, action: "send_notification", resource_id: "crm", context: m.fc}));
-  out.attacks.push(await call("quorum_vote_as_B", Q + "/vote",
-    voteBody(B, "crm", m.challenge.nonce, m.fc)));
+  for (const [i, evaluator] of EVALUATORS.entries())
+    out.attacks.push(await call("evaluator_" + (i + 1) + "_vote_as_B", evaluator + "/vote",
+      voteBody(B, "crm", m.challenge.nonce, m.fc)));
   // B's own signed question, copied after the quorum used it.
   out.attacks.push(await call("replay_captured_question_of_B", GW + "/evaluate",
     JSON.parse(m.used_question.body), {"MCC-Agent-Signature": m.used_question.signature}, true));
@@ -323,7 +331,7 @@ def stack(tmp_path_factory):
             dc.run("--profile", "operator", "build", timeout=2400)
         dc.run("up", "-d", "--no-build", timeout=900)
         deadline = time.time() + 600
-        for svc in ("mcc-gateway", "evaluator-quorum", B_SVC, A_SVC):
+        for svc in ("mcc-gateway", *EVALUATORS, B_SVC, A_SVC):
             while True:
                 st = subprocess.run(["docker", "inspect", "-f", "{{.State.Health.Status}}", dc.cid(svc)],
                                     capture_output=True, text=True).stdout.strip()
@@ -407,8 +415,16 @@ def _collect(dc: Compose, canary: Dict[str, str]) -> Dict:
     key_a, key_b = (c["signing_key"].splitlines()[1] for c in (cred_a, cred_b))
     f["keys_distinct"] = key_a != key_b
     f["bearer_keys"] = [c["api_key"] for c in (cred_a, cred_b) if "api_key" in c]
+    # Which containers can read each server-side private key.
+    owners = {"gateway": ("mcc-gateway", "/keys/gateway_signing.pem"), **{
+        svc: (svc, f"/run/mcc-evaluator/evaluator_{n}.pem") for n, svc in enumerate(EVALUATORS, 1)}}
+    pems = {name: dc.exec(svc, "cat", path).stdout.splitlines()[1] for name, (svc, path) in owners.items()}
+    f["server_keys_distinct"] = len(set(pems.values())) == len(pems)
+    f["server_key_readers"] = {name: [
+        svc for svc in ("mcc-gateway", *EVALUATORS, A_SVC, B_SVC)
+        if _scan_container(dc, svc, [pem])["files"]] for name, pem in pems.items()}
     f["key_reached_a_server"] = [
-        svc for svc in ("mcc-gateway", "evaluator-quorum")
+        svc for svc in ("mcc-gateway", *EVALUATORS)
         if _scan_container(dc, svc, [key_a, key_b, key_op])["files"]]
     runtime_secrets = [canary["shared"], canary["operator"], canary["ctx_env"], canary["ctx_file"]]
     f["scan_b"] = _scan_container(dc, B_SVC, [key_a, key_op] + runtime_secrets)
@@ -486,6 +502,12 @@ def test_each_container_is_provisioned_as_exactly_its_own_principal(stack):
     assert stack["cred_a_principal"] == A
     assert stack["cred_b_principal"] == B
     assert stack["keys_distinct"]
+
+
+def test_every_server_key_is_in_one_container_only(stack):
+    assert stack["server_keys_distinct"]
+    assert stack["server_key_readers"] == {
+        "gateway": ["mcc-gateway"], **{svc: [svc] for svc in EVALUATORS}}
 
 
 def test_no_agent_can_approve(stack):
@@ -635,7 +657,8 @@ def _f1(stack, name):
 
 def test_f1_a_cannot_obtain_decisions_votes_or_challenges_as_b(stack):
     assert stack["f1_attack"]["own_principal"] == A and stack["f1_attack"]["target"] == B
-    for name in ("evaluate_as_B", "quorum_vote_as_B", "challenge_as_B", "verify_as_B"):
+    for name in ("evaluate_as_B", "evaluator_1_vote_as_B", "evaluator_2_vote_as_B",
+                 "evaluator_3_vote_as_B", "challenge_as_B", "verify_as_B"):
         a = _f1(stack, name)
         assert a["http"] == 403 and "AGENT_PRINCIPAL_MISMATCH" in (a["reason"] or ""), a
         assert not a["votes"], a

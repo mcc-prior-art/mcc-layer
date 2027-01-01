@@ -80,7 +80,7 @@ jobs:
           # the one-shot agent-credentials-init provisioner), waits for health, then
           # runs every agent container to completion; ANY agent failure fails the job.
           timeout 900 scripts/compose_agents_e2e.sh docker-compose.voltagent.yml \
-            "mcc-gateway evaluator-quorum voltagent-operator" \
+            "mcc-gateway evaluator-1 evaluator-2 evaluator-3 voltagent-operator" \
             "voltagent-agent-unknown voltagent-agent" compose.log
           rc=$?
           set -e

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the evaluator keyset for the VoltAgent governed-integration stack.
+"""Generate keys for the VoltAgent governed-integration stack.
+
+In the composes the gateway makes its own signing key with this, and the
+evaluators' keys come from ``deploy/pilot/provision_credentials.py``, one volume
+each. All evaluator keys in one directory, as below, are for in-process tests.
 
 Writes into an output directory (git-ignored, e.g. a shared Docker volume):
 
@@ -48,8 +52,8 @@ def generate(
     out_dir: Path, *, evaluators: int = 3, force: bool = False,
     gateway_signing_key: bool = False,
 ) -> Path:
-    if evaluators < 1:
-        raise ValueError("--evaluators must be >= 1")
+    if evaluators < 1 and not (evaluators == 0 and gateway_signing_key):
+        raise ValueError("--evaluators must be >= 1 (0 only with --gateway-signing-key)")
     out_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(out_dir, 0o700)
 
@@ -58,6 +62,8 @@ def generate(
     # restarts). PUBLIC key is not distributed here — the gateway trusts its own.
     if gateway_signing_key:
         _write_key(out_dir / "gateway_signing.pem", force)
+    if evaluators == 0:
+        return out_dir / "gateway_signing.pem"
 
     keys = [_write_key(out_dir / f"evaluator_{i + 1}.pem", force) for i in range(evaluators)]
     trust = {
@@ -84,6 +90,9 @@ def main() -> int:
     out = Path(args.out)
     trust_path = generate(out, evaluators=args.evaluators, force=args.force,
                           gateway_signing_key=args.gateway_signing_key)
+    if args.evaluators == 0:
+        print(f"wrote {trust_path} (0600)")
+        return 0
     print(f"wrote {args.evaluators} evaluator keys (0600) + {trust_path.name} to {out}")
     if args.gateway_signing_key:
         print("  gateway  -> MCC_GATEWAY_SIGNING_KEY_PATH=" + str(out / "gateway_signing.pem"))

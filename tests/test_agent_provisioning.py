@@ -202,6 +202,47 @@ def test_a_bearer_agent_does_not_load_a_signing_credential(tmp_path):
     assert _pem_body(_credential(agents[0][1])) not in str(exc.value)
 
 
+# -------------------------------------------------------------------- evaluators
+
+def _run(tmp_path, *directories):
+    argv = ["--registry", str(tmp_path / "agents.json"), "--tenant-id", "t1", "--agent",
+            f"agent/a={tmp_path / 'a'}", "--consensus-trust", str(tmp_path / "trust.json")]
+    for d in directories:
+        argv += ["--evaluator", str(d)]
+    return provision_credentials.run(argv)
+
+
+def test_each_evaluator_gets_its_own_key_and_the_gateway_the_public_halves(tmp_path, capsys):
+    from gateway.trust import load_trust_config
+    from mcc_core import SigningKey
+    dirs = [tmp_path / f"e{n}" for n in (1, 2, 3)]
+    assert _run(tmp_path, *dirs) == 0
+    trust = (tmp_path / "trust.json").read_text()
+    trusted = {i["keys"][0]["kid"]: i["keys"][0]["public_key_b64"] for i in json.loads(trust)["issuers"]}
+    load_trust_config(json.loads(trust))                                # what the gateway loads
+    output = capsys.readouterr()
+    for n, d in enumerate(dirs, 1):
+        assert os.listdir(d) == [f"evaluator_{n}.pem"]
+        pem = d / f"evaluator_{n}.pem"
+        assert stat.S_IMODE(pem.stat().st_mode) == 0o400
+        assert SigningKey.from_pem_file(str(pem), "x").public_key_b64() == trusted[f"evaluator_{n}"]
+        assert pem.read_text().splitlines()[1] not in trust + output.out + output.err
+    assert _run(tmp_path, *dirs) == 0                                   # a restart keeps them
+    assert (tmp_path / "trust.json").read_text() == trust
+
+
+def test_ambiguous_evaluators_are_refused(tmp_path):
+    a, b = tmp_path / "e1", tmp_path / "e2"
+    assert _run(tmp_path, a, a) == 1                                    # one directory for two
+    assert _run(tmp_path, a, b) == 0
+    assert _run(tmp_path, b, a) == 1                                    # swapped
+    os.chmod(b / "evaluator_2.pem", 0o600)
+    (b / "evaluator_2.pem").write_text((a / "evaluator_1.pem").read_text())
+    assert _run(tmp_path, a, b) == 1                                    # one key, two votes
+    with pytest.raises(SystemExit):
+        provision_credentials.run(["--evaluator", str(a)])
+
+
 # ------------------------------------------------------------- agent-side loader
 
 def _cred(tmp_path, doc):

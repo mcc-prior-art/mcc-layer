@@ -44,8 +44,8 @@ ENV PYTHONPATH=/app/src:/app:/app/sdk/python/src
 # agent inherit the shared group; NO access for unrelated users).
 RUN groupadd -g 10990 mcc-shared \
     && usermod -aG mcc-shared mcc \
-    && mkdir -p /config /data /pilot-state \
-    && chown -R mcc:mcc /config /data /app \
+    && mkdir -p /config /keys /data /pilot-state \
+    && chown -R mcc:mcc /config /keys /data /app \
     && chown mcc:mcc-shared /pilot-state \
     && chmod 2770 /pilot-state
 USER mcc

@@ -17,7 +17,7 @@ WITHOUT_AGENTS = {"docker-compose.yml"}
 FILES = sorted(p for p in (*ROOT.glob("docker-compose*.yml"), *ROOT.glob("deploy/**/docker-compose*.yml"))
                if str(p.relative_to(ROOT)) not in WITHOUT_AGENTS)
 SHARED_OPERATOR_KEYS = ("MCC_GATEWAY_OPERATOR_API_KEY", "MCC_EGRESS_OPERATOR_API_KEY")
-PRIVATE = ("/run/mcc-agent", "/run/mcc-operator")
+PRIVATE = ("/run/mcc-agent", "/run/mcc-operator", "/run/mcc-evaluator")
 
 
 def _env(service):
@@ -62,7 +62,8 @@ def problems(doc):
         if service.get("env_file") and "MCC_OPERATOR_CREDENTIALS_CONFIG" in env and not any(
                 k in env for k in SHARED_OPERATOR_KEYS):
             found.append(f"{name}: an operator key from env_file is not cleared")
-        if any(mount in _mounts(service) for mount in PRIVATE):
+        allowed = PRIVATE[2] if env.get("MCC_EVALUATOR_KEYS_DIR") == PRIVATE[2] else None
+        if any(mount in _mounts(service) for mount in PRIVATE if mount != allowed):
             found.append(f"{name}: a verifying service holds a private key")
     for source, names in holders.items():
         if len(names) > 1:
@@ -76,8 +77,19 @@ def problems(doc):
                     found.append(f"{name}: {setting} without its volume")
                 if env.get("MCC_AGENT_SIGNATURE_AUDIENCE") not in audiences:
                     found.append(f"{name}: signs for an audience that no service has")
-                if "MCC_QUORUM_URL" in env and env.get("MCC_QUORUM_SIGNATURE_AUDIENCE") not in audiences:
+                urls = [u for u in env.get("MCC_QUORUM_URL", "").split(",") if u]
+                names = [a for a in env.get("MCC_QUORUM_SIGNATURE_AUDIENCE", "").split(",") if a]
+                if [audiences.get(a) for a in names] != [u.split("//")[1].split(":")[0] for u in urls]:
                     found.append(f"{name}: signs for a quorum audience that no service has")
+    # One stolen key must not be a quorum.
+    evaluators = [n for n, s in services.items() if "MCC_EVALUATOR_KEYS_DIR" in _env(s)]
+    if evaluators:
+        threshold = max(int(_env(s).get("MCC_CONSENSUS_THRESHOLD") or 3) for s in services.values())
+        if len(evaluators) < threshold:
+            found.append(f"{len(evaluators)} evaluator service(s) for {threshold} votes")
+        for n in evaluators:
+            if PRIVATE[2] not in _mounts(services[n]):
+                found.append(f"{n}: evaluator key outside its own volume")
     return found
 
 
@@ -90,6 +102,18 @@ def test_stack_accepts_signatures_only(path):
     assert any("MCC_AGENT_CREDENTIALS_CONFIG" in e for e in envs)
     assert any("MCC_OPERATOR_CREDENTIALS_CONFIG" in e for e in envs)
     assert any("MCC_AGENT_CREDENTIAL_FILE" in e for e in envs)
+
+
+@pytest.mark.parametrize("change, expected", [
+    (lambda s: s.pop("evaluator-3"), "2 evaluator service(s)"),
+    (lambda s: s["evaluator-2"].update(volumes=s["evaluator-1"]["volumes"]), "is mounted by"),
+    (lambda s: s["mcc-gateway"]["volumes"].append("evaluator-key-1:/run/mcc-evaluator:ro"), "verifying service holds"),
+    (lambda s: s["evaluator-1"]["environment"].update(MCC_EVALUATOR_KEYS_DIR="/config"), "verifying service holds"),
+])
+def test_the_check_wants_separate_evaluators(change, expected):
+    doc = copy.deepcopy(yaml.safe_load((ROOT / "docker-compose.pilot-voltagent.yml").read_text(encoding="utf-8")))
+    change(doc["services"])
+    assert any(expected in p for p in problems(doc)), problems(doc)
 
 
 def test_all_stacks_are_covered():

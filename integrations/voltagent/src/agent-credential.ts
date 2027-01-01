@@ -17,8 +17,9 @@
  *
  * The credential is either a key to sign requests with (request-signing.ts), as
  * in the Docker pilots, or a bearer key, never both. A signing agent also needs
- * the names of the two services it signs for: MCC_AGENT_SIGNATURE_AUDIENCE (the
- * gateway) and MCC_QUORUM_SIGNATURE_AUDIENCE.
+ * the names of the services it signs for: MCC_AGENT_SIGNATURE_AUDIENCE (the
+ * gateway) and MCC_QUORUM_SIGNATURE_AUDIENCE (one per evaluator in
+ * MCC_QUORUM_URL, both separated by commas).
  *
  * Without MCC_AGENT_CREDENTIAL_FILE the agent uses the tenant's shared key
  * (local development against the in-process test server only). The gateway
@@ -130,7 +131,9 @@ export function resolveAgentIdentity(
       const signing = {
         signer: cred.signer,
         gatewayAudience: audience(env, "MCC_AGENT_SIGNATURE_AUDIENCE"),
-        quorumAudience: audience(env, "MCC_QUORUM_SIGNATURE_AUDIENCE"),
+        evaluatorAudiences: audience(env, "MCC_QUORUM_SIGNATURE_AUDIENCE")
+          .split(",")
+          .map((name) => name.trim()),
       };
       return { actor: cred.principalId, signing, provisioned: true };
     }
