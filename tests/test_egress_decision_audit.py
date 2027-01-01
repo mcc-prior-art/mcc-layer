@@ -157,12 +157,12 @@ def test_escalate_opens_no_approval_when_the_audit_log_is_unwritable(service, mo
 
 def test_constrain_waiting_for_fresh_consensus_is_recorded(tmp_path):
     from examples.governed_agent.agent import Agent
-    from examples.governed_agent.mcc_client import GovernedMCCClient
+    from examples.governed_agent.mcc_client import GovernedMCCClient, default_demo_authority
     from mcc_core import SigningKey
 
     path = tmp_path / "audit.jsonl"
     client = GovernedMCCClient(
-        executor=None, audit_path=str(path), consensus_required=True, consensus_threshold=1,
+        executor=None, authority=default_demo_authority(), audit_path=str(path), consensus_required=True, consensus_threshold=1,
         trusted_evaluators={"ev": SigningKey.generate("ev").public_key()})
     p = Agent("agent/ops").propose(
         "transfer_resource", resource="r", payload={"amount": 9000}, transaction_id="t",

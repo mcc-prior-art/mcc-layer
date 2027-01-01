@@ -25,7 +25,7 @@ from mcc_core import (
 )
 
 from examples.governed_agent.agent import Agent
-from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole
+from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole, default_demo_authority
 from examples.governed_agent.mock_executor import MockExecutor, UnauthorizedExecution
 from tests._fakeredis import DownRedis, FakeRedis
 
@@ -33,6 +33,7 @@ run = asyncio.run
 
 
 def _client(executor, **kw):
+    kw.setdefault("authority", default_demo_authority())
     return GovernedMCCClient(executor=executor, **kw)
 
 

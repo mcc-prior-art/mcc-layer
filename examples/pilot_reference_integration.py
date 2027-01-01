@@ -46,7 +46,7 @@ from examples._demo_server import DemoServers, free_port  # noqa: E402
 
 from examples.governed_agent.agent import Agent  # noqa: E402
 from examples.governed_agent.consensus_support import EvaluatorPool  # noqa: E402
-from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole  # noqa: E402
+from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole, default_demo_authority  # noqa: E402
 from pilot.outbound_executor import OutboundHTTPExecutor, UnauthorizedExecution  # noqa: E402
 
 # Ephemeral port (never hardcoded) so repeated/back-to-back runs never collide.
@@ -80,7 +80,7 @@ async def run_scenarios(base_url: str) -> list[str]:
     pool = EvaluatorPool(3)
     ex = OutboundHTTPExecutor(base_url)
     client = GovernedMCCClient(
-        executor=ex, consensus_required=True, consensus_threshold=3,
+        executor=ex, authority=default_demo_authority(), consensus_required=True, consensus_threshold=3,
         trusted_evaluators=pool.trusted_keys())
     failures: list[str] = []
 

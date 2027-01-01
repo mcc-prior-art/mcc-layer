@@ -169,7 +169,15 @@ class GovernedMCCClient:
         self._decision_audit_details = decision_audit_details
         self.integrity_monitor = integrity_monitor
         self.executor = executor
-        self.authority = authority or default_demo_authority()
+        if authority is None:
+            # Fail closed: no silent fallback to the demo mandates (which
+            # grant e.g. agent/ops a transfer up to 5000). Every caller says
+            # which authority decides -- demos and tests pass
+            # ``default_demo_authority()`` explicitly.
+            raise ValueError(
+                "GovernedMCCClient requires an explicit authority "
+                "(pass default_demo_authority() for the demo)")
+        self.authority = authority
         self.policy_hash = policy_hash
         self.tenant_id = tenant_id
         self._op_timeout = op_timeout_seconds

@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import examples.agent_runtime_mcc as agent_runtime_mcc  # noqa: E402
 
 from examples.governed_agent.agent import Agent  # noqa: E402
-from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole  # noqa: E402
+from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole, default_demo_authority  # noqa: E402
 from examples.governed_agent.mock_executor import MockExecutor  # noqa: E402
 
 run = asyncio.run
@@ -134,6 +134,7 @@ class TestAgentRuntimeMcc_CaseE_AuthorityProcessGoneFailsClosed:
 # ============================================================================
 
 def _client(ex, **kw) -> GovernedMCCClient:
+    kw.setdefault("authority", default_demo_authority())
     return GovernedMCCClient(executor=ex, **kw)
 
 

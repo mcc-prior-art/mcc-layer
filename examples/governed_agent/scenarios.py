@@ -33,7 +33,7 @@ from mcc_core import (  # noqa: E402
 
 from examples.governed_agent.agent import Agent  # noqa: E402
 from examples.governed_agent.consensus_support import EvaluatorPool  # noqa: E402
-from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole  # noqa: E402
+from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole, default_demo_authority  # noqa: E402
 from examples.governed_agent.mock_executor import MockExecutor, UnauthorizedExecution  # noqa: E402
 
 
@@ -45,6 +45,7 @@ class _DownRedis:
 
 
 def _client(executor, **kw):
+    kw.setdefault("authority", default_demo_authority())
     return GovernedMCCClient(executor=executor, **kw)
 
 

@@ -19,13 +19,14 @@ from mcc_core import AuditLog, SigningKey, VelocityLimit, issue_vote
 
 from examples.governed_agent.agent import Agent
 from examples.governed_agent.consensus_support import FAR_FUTURE, EvaluatorPool
-from examples.governed_agent.mcc_client import GovernedMCCClient
+from examples.governed_agent.mcc_client import GovernedMCCClient, default_demo_authority
 from examples.governed_agent.mock_executor import MockExecutor
 
 run = asyncio.run
 
 
 def _client(executor, pool, *, threshold=3, **kw):
+    kw.setdefault("authority", default_demo_authority())
     return GovernedMCCClient(
         executor=executor, consensus_required=True, consensus_threshold=threshold,
         trusted_evaluators=pool.trusted_keys(), **kw)
@@ -213,17 +214,17 @@ def test_consensus_does_not_bypass_velocity():
 
 def test_consensus_required_without_trust_refuses_startup():
     with pytest.raises(ValueError):
-        GovernedMCCClient(executor=MockExecutor(), consensus_required=True, trusted_evaluators={})
+        GovernedMCCClient(executor=MockExecutor(), authority=default_demo_authority(), consensus_required=True, trusted_evaluators={})
 
 
 def test_unsatisfiable_threshold_refuses_startup():
     pool = EvaluatorPool(2)
     with pytest.raises(ValueError):
-        GovernedMCCClient(executor=MockExecutor(), consensus_required=True,
+        GovernedMCCClient(executor=MockExecutor(), authority=default_demo_authority(), consensus_required=True,
                           consensus_threshold=3, trusted_evaluators=pool.trusted_keys())
 
 
 def test_non_consensus_mode_still_works():
-    ex = MockExecutor(); c = GovernedMCCClient(executor=ex)  # default: no consensus
+    ex = MockExecutor(); c = GovernedMCCClient(executor=ex, authority=default_demo_authority())  # default: no consensus
     r = run(c.submit(_propose()))
     assert r.executed and ex.count() == 1
