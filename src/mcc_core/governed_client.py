@@ -111,6 +111,27 @@ def default_demo_authority() -> AuthorityModel:
     return AuthorityModel(registry=registry, policies=policies, default=Verdict.DENY)
 
 
+# The demo identity of this client. Fine for the examples and tests; in
+# enforcement mode (MCC_DEPLOYMENT_MODE=enforcement) the constructor refuses
+# them, so a deployment cannot sign tokens for the demo tenant, audience or
+# policy by leaving an argument out.
+DEMO_POLICY_HASH = "sha256:mcc-demo-policy-v1"
+DEMO_AUDIENCE = "mcc-demo-gate"
+DEMO_TENANT_ID = "governed-agent-demo"
+
+
+def demo_identity_problems(*, policy_hash: str, audience: str, tenant_id: str) -> List[str]:
+    """The demo values among ``policy_hash``/``audience``/``tenant_id``."""
+    problems = []
+    if policy_hash == DEMO_POLICY_HASH:
+        problems.append(f"policy_hash is the demo value {DEMO_POLICY_HASH!r}")
+    if audience == DEMO_AUDIENCE:
+        problems.append(f"audience is the demo value {DEMO_AUDIENCE!r}")
+    if tenant_id == DEMO_TENANT_ID:
+        problems.append(f"tenant_id is the demo value {DEMO_TENANT_ID!r}")
+    return problems
+
+
 class GovernedMCCClient:
     def __init__(
         self,
@@ -118,8 +139,8 @@ class GovernedMCCClient:
         executor: Any,
         authority: Optional[AuthorityModel] = None,
         signing_key: Optional[SigningKey] = None,
-        policy_hash: str = "sha256:mcc-demo-policy-v1",
-        audience: str = "mcc-demo-gate",
+        policy_hash: str = DEMO_POLICY_HASH,
+        audience: str = DEMO_AUDIENCE,
         nonce_registry: Optional[Any] = None,
         idempotency_registry: Optional[Any] = None,
         velocity_registry: Optional[Any] = None,
@@ -137,7 +158,7 @@ class GovernedMCCClient:
         # single reference deployment (there is no separate HTTP auth layer
         # here) -- tenant_id is therefore a fixed, deployment-level identity,
         # never taken from ``ProposedAction``/model-controlled input.
-        tenant_id: str = "governed-agent-demo",
+        tenant_id: str = DEMO_TENANT_ID,
         # Independent authority-side policy for unattended ESCALATE
         # auto-approval (PROPOSAL != PERMISSION). None (default) preserves
         # the bare "authenticated operator says so" model used by every
@@ -178,6 +199,12 @@ class GovernedMCCClient:
                 "GovernedMCCClient requires an explicit authority "
                 "(pass default_demo_authority() for the demo)")
         self.authority = authority
+        from .deployment_mode import is_enforcement_mode, refuse_development_settings
+        if is_enforcement_mode():
+            # Fail closed: an enforcement deployment names its own tenant,
+            # audience and policy; the demo values are refused, given or not.
+            refuse_development_settings(demo_identity_problems(
+                policy_hash=policy_hash, audience=audience, tenant_id=tenant_id))
         self.policy_hash = policy_hash
         self.tenant_id = tenant_id
         self._op_timeout = op_timeout_seconds
