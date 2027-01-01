@@ -840,7 +840,7 @@ def build_governance_service(
     # agents: in strict mode every identity route then fails closed (403),
     # while non-identity routes keep working with the shared tenant key.
     creds_path = env.get("MCC_AGENT_CREDENTIALS_CONFIG", "").strip()
-    service.agent_credentials = (AgentCredentialRegistry.from_file(creds_path)
+    service.agent_credentials = (AgentCredentialRegistry.from_file(creds_path, env)
                                  if creds_path else AgentCredentialRegistry())
     return service
 

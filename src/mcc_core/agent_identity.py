@@ -124,7 +124,7 @@ def agent_registry_from_env(env: Mapping[str, str]) -> Optional["AgentCredential
     or ``None`` when unset. A set-but-unusable file raises
     (AgentCredentialConfigError) -- never a silent fallback."""
     path = (env.get("MCC_AGENT_CREDENTIALS_CONFIG") or "").strip()
-    return AgentCredentialRegistry.from_file(path) if path else None
+    return AgentCredentialRegistry.from_file(path, env) if path else None
 
 
 def agent_identity_mode_from_env(env: Mapping[str, str]) -> str:
@@ -218,13 +218,11 @@ class AgentCredentialRegistry:
             for i, (k, (t, p)) in enumerate(sorted(keys.items()))])
 
     @classmethod
-    def from_file(cls, path: str) -> "AgentCredentialRegistry":
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                config = json.load(f)
-        except (OSError, ValueError) as exc:
-            raise AgentCredentialConfigError(f"cannot load agent credential config {path!r}: {exc}") from exc
-        return cls.from_config(config)
+    def from_file(cls, path: str, env: Optional[Mapping[str, str]] = None) -> "AgentCredentialRegistry":
+        """Load ``path``: a signed registry bundle when a provisioning key is
+        configured (required in enforcement mode), see ``registry_bundle``."""
+        from .registry_bundle import load_registry_document
+        return cls.from_config(load_registry_document(path, kind="agents", env=env))
 
     def __len__(self) -> int:
         return len(self._by_hash) + len(self._signers)

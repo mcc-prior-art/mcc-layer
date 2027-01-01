@@ -250,6 +250,56 @@ python scripts/generate_agent_credential.py --config secrets/agents.json --revok
   registered credential is refused (`AgentCredentialConfigError`): one secret
   must not mean both "any agent of this tenant" and "this agent".
 
+## Signed registry bundles (F2, 2027-01-01)
+
+Until now the agent and operator registries were plain files. Whoever could
+write the file could register an agent, un-revoke a credential, rebind a key to
+another principal or put back an older copy, and every service loaded it, in
+enforcement mode too (`tests/test_registry_bundle.py::test_baseline_*`).
+
+The registry can now be wrapped in a bundle signed with the operator's
+**provisioning key** (Ed25519). The private key stays with the operator; each
+service holds only the public key.
+
+```bash
+# once, on the operator's machine
+python scripts/sign_registry_bundle.py keygen --private provisioning.pem --public provisioning.pub
+# after every registry change (generate_agent_credential.py edits the plain file)
+python scripts/sign_registry_bundle.py sign --kind agents --version 8 \
+    --private provisioning.pem --registry secrets/agents.json --out deploy/agents.bundle.json
+```
+
+The service reads the bundle from `MCC_AGENT_CREDENTIALS_CONFIG` /
+`MCC_OPERATOR_CREDENTIALS_CONFIG`, as before.
+
+| Setting | Meaning |
+|---|---|
+| `MCC_REGISTRY_BUNDLE_PUBLIC_KEY` | file with the base64 raw Ed25519 public key of the provisioning key. Set → every registry must be a valid bundle |
+| `MCC_REGISTRY_VERSION_BACKEND` | `redis` (shared high-water mark, uses `MCC_REDIS_URL`) or `memory` (tests / reference mode) |
+
+- **Refused at startup** (`RegistryBundleError`): a bad or missing signature,
+  any change after signing, a bundle signed by another key, an agents bundle
+  given as the operators registry (or back), unknown fields, a version or
+  `issued_at` that is not a positive integer.
+- **Rollback.** Each service records the highest `version` it has loaded, per
+  registry kind and provisioning key, in Redis. An older bundle is refused on
+  every service sharing that Redis; the same version loads again (restarts,
+  replicas). A bundle that fails any other check does not move the mark. If
+  the mark cannot be read or written, the service does not start.
+- **Enforcement mode** requires both: a plain registry refuses to start, and
+  so does `MCC_REGISTRY_VERSION_BACKEND=memory`.
+- **Reference mode** still accepts a plain registry when no key is set. A
+  bundle without the key is refused, never unwrapped unverified.
+
+**Not covered.** The check runs when a service loads its registry, at
+startup. Revoking a credential on running services is still done by the shared
+revocation list (next section); a new bundle only takes effect at the next
+restart. If Redis loses the high-water mark, an older bundle signed with the
+same key loads again until a newer one has been loaded. The provisioning key
+itself is the trust root: whoever holds it can sign any registry. Two
+deployments that share one provisioning key and one Redis share the mark but
+can load each other's bundles; give each deployment its own key.
+
 ## Revoking without a restart
 
 ```bash

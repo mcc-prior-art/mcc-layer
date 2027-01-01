@@ -42,11 +42,8 @@ def operator_registry_from_env(env: Mapping[str, str]) -> Optional[AgentCredenti
     path = (env.get("MCC_OPERATOR_CREDENTIALS_CONFIG") or "").strip()
     if not path:
         return None
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            config = json.load(f)
-    except (OSError, ValueError) as exc:
-        raise AgentCredentialConfigError(f"cannot load operator credential config {path!r}: {exc}") from exc
+    from .registry_bundle import load_registry_document
+    config = load_registry_document(path, kind="operators", env=env)
     if not isinstance(config, dict) or set(config) != {"operators"} or not isinstance(config["operators"], list):
         raise AgentCredentialConfigError('operator credential config must be {"operators": [...]}')
     if not config["operators"]:
