@@ -79,6 +79,8 @@ class HTTPExecuteResponse(_Strict):
     # ESCALATE / CONSENSUS_REQUIRED continuation material.
     challenge_id: Optional[str] = None
     nonce: Optional[str] = None
+    # The tenant the challenge was issued to; each evaluator vote must carry it.
+    tenant_id: Optional[str] = None
     approval_request_id: Optional[str] = None
 
     # CONSTRAIN: the authority-clamped action the caller must re-authorize.

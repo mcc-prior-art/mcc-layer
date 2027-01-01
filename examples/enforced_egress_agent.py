@@ -118,7 +118,8 @@ def _run(servers: DemoServers) -> int:
         pay = payload if payload is not None else action
         return [issue_vote(e, evaluator_id=e.kid, verdict="ALLOW", action="http.request",
                            payload=pay, actor=actor, not_before=0, not_after=FAR_FUTURE,
-                           resource="acct-1", policy_hash=policy_hash, nonce=nonce)
+                           resource="acct-1", policy_hash=policy_hash, nonce=nonce,
+                           tenant_id=settings.tenant_id)   # the proxy's tenant
                 for e in evaluators]
 
     def post(**fields):

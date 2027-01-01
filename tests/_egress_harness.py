@@ -40,6 +40,11 @@ EGRESS_TEST_PRINCIPALS = ("agent/egress", "agent/intern", "agent/x", "agent/noti
                           "agent/demo", "a")
 
 
+# ``votes(tenant_id=...)`` default: the proxy's own tenant (what an evaluator
+# copies from the challenge response). Pass None for a vote without a tenant.
+_TENANT = object()
+
+
 class EgressHarness:
     def __init__(self, *, max_amount: int = 5000, allowed_methods: str = "get,post",
                  threshold: int = 3, n_evaluators: int = 3, env: Optional[Dict[str, str]] = None,
@@ -135,14 +140,16 @@ class EgressHarness:
 
     def votes(self, action: Dict[str, Any], *, actor: str, nonce: str,
               payload: Optional[Dict[str, Any]] = None, count: Optional[int] = None,
-              verdicts: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+              verdicts: Optional[List[str]] = None,
+              tenant_id: Any = _TENANT) -> List[Dict[str, Any]]:
         pay = payload if payload is not None else action
         n = count if count is not None else len(self.evaluators)
         vs = verdicts or ["ALLOW"] * n
         return [issue_vote(self.evaluators[i], evaluator_id=self.evaluators[i].kid,
                            verdict=vs[i], action="http.request", payload=pay, actor=actor,
                            not_before=0, not_after=FAR_FUTURE, resource="acct-1",
-                           policy_hash=self.policy_hash, nonce=nonce)
+                           policy_hash=self.policy_hash, nonce=nonce,
+                           tenant_id=self.settings.tenant_id if tenant_id is _TENANT else tenant_id)
                 for i in range(n)]
 
     def post(self, **fields) -> httpx.Response:

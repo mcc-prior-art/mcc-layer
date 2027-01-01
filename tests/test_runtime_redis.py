@@ -86,7 +86,8 @@ def _challenge(mcc, *, amount=100, resource="res-1", sid="s1"):
 def _votes(evals, ch, *, amount=100):
     return [issue_vote(evals[i], evaluator_id=f"eval-{i}", verdict="ALLOW", action=ch.action,
                        payload={"amount": amount}, actor=ch.actor, not_before=0, not_after=FUTURE,
-                       resource=ch.resource, policy_hash=ch.policy_hash, nonce=ch.nonce)
+                       resource=ch.resource, policy_hash=ch.policy_hash, nonce=ch.nonce,
+                       tenant_id=ch.tenant_id)
             for i in range(3)]
 
 

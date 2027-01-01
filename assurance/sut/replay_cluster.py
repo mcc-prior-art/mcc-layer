@@ -103,7 +103,8 @@ class ReplayResistanceCluster:
         return [
             issue_vote(e, evaluator_id=e.kid, verdict=verdict, action="http.request", payload=payload,
                        actor=actor, not_before=0, not_after=FAR_FUTURE, resource=resource,
-                       policy_hash=self.policy_hash, nonce=nonce)
+                       policy_hash=self.policy_hash, nonce=nonce,
+                       tenant_id="governed-agent-demo")   # the actuator's tenant
             for e in self._evaluators
         ]
 

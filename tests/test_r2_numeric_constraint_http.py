@@ -854,7 +854,8 @@ def _gov_decide(gov_main, amount, sid):
     ch = ch.json()
     votes = [issue_vote(e, evaluator_id=e.kid, verdict="ALLOW", action=ch["action"], payload=args,
                         actor=ch["actor"], resource=ch["resource"], policy_hash=ch["policy_hash"],
-                        nonce=ch["nonce"], not_before=0, not_after=FUTURE) for e in evals]
+                        nonce=ch["nonce"], tenant_id=ch["tenant_id"],
+                        not_before=0, not_after=FUTURE) for e in evals]
     r = post_json(client, "/evaluate", H, {"session_id": MAIN_SESSION, "intent": "send_payment", "args": args,
                                            "resource": "res-1", "challenge_id": ch["challenge_id"],
                                            "votes": votes, "idempotency_key": f"idem-{sid}"})
