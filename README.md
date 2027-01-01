@@ -1,8 +1,52 @@
 # MCC-Core: Execution Governance Infrastructure
 
-**MCC-Core = Meta-Cognitive Control Core. Proposal ≠ Permission. Intelligence proposes; MCC-Core verifies signed authority; a server-controlled actuator executes.**
+MCC-Core checks whether an agent may perform **this exact operation, for this tenant, now**. The agent proposes an action. An independent authority issues a signed decision. The execution gate verifies it before a server-controlled actuator can act.
 
-**MCC-Core is not a model. It is an external authority and execution-control layer outside the model: intelligence proposes an action; MCC-Core verifies whether that action has valid authority; the execution boundary enforces the result. Proposal ≠ Permission.**
+**Proposal ≠ Permission.** A valid identity alone grants no execution authority.
+
+[Quick start](#quick-start) · [Engineering baseline](docs/MCC_CORE_2027_BASELINE.md) · [Adapter matrix](docs/interoperability/MULTI_ADAPTER_PROOF.md) · [Security status](docs/security/STATUS_ADDENDUM_2027-01-01.md)
+
+## Architecture Diagram — Verified Execution Boundary
+
+```mermaid
+flowchart TD
+    P["Agent proposes an operation"] --> A{"Independent authority"}
+    A -->|DENY| B["No execution"]
+    A -->|ESCALATE| R["Independent review"]
+    R -->|Reassess| A
+    A -->|ALLOW or CONSTRAIN| T["Signed decision for the approved scope"]
+    T --> G{"Execution Gate"}
+    G -->|Invalid| B
+    G -->|Verified| L["Write pre-actuation audit record"]
+    L -->|Failed| B
+    L -->|Recorded| C{"Dispatch checks pass?"}
+    C -->|No| B
+    C -->|Yes| E["Dispatch to executor"]
+    E --> O["Record outcome or mark unknown"]
+```
+
+**Where can a payment stop?** An operator reviews a payment and the gate verifies the signed decision.
+If the agent credential is revoked before the final check, the coordinator blocks the payment even though
+the pre-actuation record already exists. That record alone does not prove money moved.
+
+On [covered paths](docs/MCC_CORE_2027_BASELINE.md#follow-one-operation), the
+[coordinator](src/mcc_core/coordinator.py) checks token timing and rechecks the signed credential ID
+against the revocation list before taking dispatch ownership. Revocation cannot recall a payment already handed off.
+
+## Implementation snapshot · 1 January 2027
+
+Reviewed through [PR #186](https://github.com/mcc-prior-art/mcc-layer/pull/186) at [`e9cade11`](https://github.com/mcc-prior-art/mcc-layer/commit/e9cade1111ac9c94487491b9cb58e5a583248678). [Latest main history](https://github.com/mcc-prior-art/mcc-layer/commits/main/)
+
+| Review question | Evidence |
+| --- | --- |
+| Can a request be stopped after approval? | The gateway and egress proxy recheck the signed agent credential ID before dispatch on [covered paths](docs/MCC_CORE_2027_BASELINE.md#follow-one-operation). Work already handed off can still finish. |
+| What does CI exercise? | [175 internal attack cases blocked](redteam/README.md), with positive controls for permitted actions. The harness uses in-memory backends and a recording actuator. |
+| How does it integrate? | [NVIDIA OpenShell proposal pilot](https://github.com/mcc-prior-art/mcc-layer/pull/144) and [Microsoft Agent Framework workflow adapter](docs/interoperability/MULTI_ADAPTER_PROOF.md). |
+| What was measured? | [PR #157 sample](docs/MCC_CORE_2027_BASELINE.md#performance-evidence) with 10,000 Ed25519 identities and eight threads reached 896.49 operations/s and 19.48 ms p99, excluding network and external actuation. |
+
+This public reference implementation supports technical review and pilot evaluation. The evidence is self-administered. Independent audit and production certification are outside these claims.
+
+
 ## WHO AUTHORIZES THE AUTHORIZER?
 
 > Capability does not confer authority.  
@@ -22,11 +66,12 @@ The authority to authorize must itself be subject to independent verification, t
 **Public technical record established:** May 2026  
 **Author:** Alexandr Ponomariov / AXLOGIQ Inc.  
 **Repository:** https://github.com/mcc-prior-art/mcc-layer  
-**Version:** `v1.12.0`  
+**Historical repository tag:** `v1.12.0`  
 **Python distribution version:** `0.1.0` (`mcc-core`; single-sourced from `mcc/_version.py` — distinct from the repository version tag above)  
-**Current repository capability baseline:** through [PR #119 — Independent Authority Separation](https://github.com/mcc-prior-art/mcc-layer/pull/119)  
+\n### Historical evidence · Independent Authority Separation\n\n**Scope:** through [PR #119 — Independent Authority Separation](https://github.com/mcc-prior-art/mcc-layer/pull/119)
+
 **PR #119 exact tested HEAD:** [`b566ef06`](https://github.com/mcc-prior-art/mcc-layer/commit/b566ef06c4cfb28d1ead0be2df796a8196de69ca)  
-**Current `main` baseline commit:** [`6026f13e`](https://github.com/mcc-prior-art/mcc-layer/commit/6026f13e44434881011a215c7bb16154c18aec89)  
+**Historical `main` baseline commit:** [`6026f13e`](https://github.com/mcc-prior-art/mcc-layer/commit/6026f13e44434881011a215c7bb16154c18aec89)  
 **Baseline date:** `2026-10-04`  
 **Final evidence report:** [PR #119, comment #5979709744](https://github.com/mcc-prior-art/mcc-layer/pull/119#issuecomment-5979709744)  
 **Post-merge Runtime CI:** [run `37207626061`](https://github.com/mcc-prior-art/mcc-layer/actions/runs/37207626061) — SUCCESS  
@@ -35,9 +80,9 @@ The authority to authorize must itself be subject to independent verification, t
 **Live external target:** [`mcc-prior-art/mcc-phase2-sandbox` Issue #1](https://github.com/mcc-prior-art/mcc-phase2-sandbox/issues/1)  
 **Doctrine record:** `2026-06-02`
 
-## Current Authority-Separation Baseline
+## Authority separation at PR #119
 
-The repository's capability baseline now includes the independent authority-separation
+The October 2026 baseline documented the independent authority-separation
 closure merged through [PR #119 — Close independent-authority gap: ESCALATE
 auto-approval was agent-controlled](https://github.com/mcc-prior-art/mcc-layer/pull/119)
 (tested at exact HEAD `b566ef06`, merged into `main` at commit `6026f13e`). This closes
@@ -184,37 +229,9 @@ production-scale reliability.
   Execution requires a verified decision token.</strong>
 </p>
 
-<p align="center">
-  <a href="https://www.axlogiq.com">
-    <img alt="AXLOGIQ Corporate" src="https://img.shields.io/badge/AXLOGIQ-CORPORATE-00B8DB?style=for-the-badge">
-  </a>
-  <br>
-  <a href="https://axlogiq.ai">
-    <img alt="MCC-Core Technical Runtime" src="https://img.shields.io/badge/MCC--CORE-TECHNICAL_RUNTIME-15388A?style=for-the-badge">
-  </a>
-  <br>
-  <a href="https://axlogiq.org">
-    <img alt="Public Architecture Record" src="https://img.shields.io/badge/PUBLIC_ARCHITECTURE-RECORD-111827?style=for-the-badge">
-  </a>
-</p>
+[AXLOGIQ](https://www.axlogiq.com) · [Technical runtime](https://axlogiq.ai) · [Public architecture record](https://axlogiq.org)
 
-<p align="center">
-  <img src="docs/exhibits/MCC_Core_PR85_Final_Post_Merge_Validation.png"
-       alt="MCC-Core Final Post-Merge Pre-Pilot Validation after PR #85"
-       width="100%">
-</p>
-
-<p align="center">
-  <a href="https://github.com/mcc-prior-art/mcc-layer/pull/83"><strong>PR #83 — Multi-Process Audit-Chain Concurrency Fix</strong></a>
-  ·
-  <a href="https://github.com/mcc-prior-art/mcc-layer/pull/84"><strong>PR #84 — Crash & Recovery / Fail-Closed Hardening</strong></a>
-  ·
-  <a href="https://github.com/mcc-prior-art/mcc-layer/pull/85"><strong>PR #85 — External Checkpoint Anchoring</strong></a>
-  ·
-  <a href="docs/AUDIT_CHECKPOINT_ANCHORING.md"><strong>Audit Checkpoint Anchoring</strong></a>
-  ·
-  <a href="docs/REPRODUCING_ASSURANCE.md"><strong>Reproducing Assurance</strong></a>
-</p>
+**Historical validation** · [PR #85 infographic](docs/exhibits/README.md#mcc-core-final-post-merge-pre-pilot-validation--pr-85) · [Concurrency](https://github.com/mcc-prior-art/mcc-layer/pull/83) · [Crash recovery](https://github.com/mcc-prior-art/mcc-layer/pull/84) · [Checkpoint anchoring](docs/AUDIT_CHECKPOINT_ANCHORING.md) · [Reproduce the evidence](docs/REPRODUCING_ASSURANCE.md)
 
 <p align="center">
   <a href="docs/exhibits/README.md"><strong>View MCC-I Exhibits G3–G4.1 →</strong></a>
@@ -588,55 +605,9 @@ The distinction is not merely whether an action is acceptable under policy. MCC-
 
 This repository contains the public reference architecture, doctrine, runtime model, MCC-I infrastructure vertical, exhibit materials, and MCC-Core API Server reference direction.
 
-Current status: **Public reference architecture + minimal runnable reference implementation for local testing and technical review.**
+Current status: **Public reference architecture, runnable services, integration pilots and reproducible internal tests.**
 
 This is not a certified production system, a formally audited security product, or a government-approved solution.
-
----
-
-## Architecture Diagram — Verified Execution Boundary
-
-Mobile-safe reference diagram:
-
-```text
-AI Agent / LLM
-  proposes action
-       │
-       ▼
-MCC-Core Decision Boundary
-  verifies current authority before action:
-  - identity
-  - policy
-  - memory / context freshness
-  - risk
-  - resource limits
-  - auditability
-       │
-       ├── DENY ───────────────► Block Execution + Audit
-       │
-       ├── ESCALATE ───────────► Human / Higher Authority Review + Audit
-       │
-       ├── CONSTRAIN ──────────► Limited Execution Scope
-       │                          │
-       │                          ▼
-       └── ALLOW ──────────────► Signed Decision Token
-                                  │
-                                  ▼
-                           Execution Gate
-                           verifies token
-                                  │
-                     ┌────────────┴────────────┐
-                     ▼                         ▼
-              Valid token              Missing / invalid /
-                     │                  expired / used token
-                     ▼                         │
-          Authorized Execution                 ▼
-                     │                  DENY + Audit
-                     ▼
-             Audit Chain Record
-```
-
-The model may propose an action. MCC-Core evaluates whether authority exists. The execution gate allows action only after a valid, scoped, time-limited, replay-protected decision token is verified.
 
 ---
 
@@ -1916,8 +1887,7 @@ grants no execution authority and never weakens fail-closed enforcement. See
 The **Multi-Adapter Interoperability Proof** exercises distinct adapter ingress
 implementations against one shared out-of-process MCC Gateway over a real HTTP
 boundary, through the same seven governance scenarios and one authorization path
-(foundation + the framework-neutral HTTP integration land first; the real framework
-adapters follow). See
+(including the optional Microsoft Agent Framework Python workflow). See
 [`docs/interoperability/MULTI_ADAPTER_PROOF.md`](docs/interoperability/MULTI_ADAPTER_PROOF.md).
 
 How MCC-Core relates to other external, deterministic pre-execution enforcement
