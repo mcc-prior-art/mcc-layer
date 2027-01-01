@@ -10,6 +10,7 @@ This directory holds versioned, point-in-time security governance documents that
 | [`MCC_CORE_THREAT_MODEL_v1.0.md`](./MCC_CORE_THREAT_MODEL_v1.0.md) | v1.0 | 28 October 2026 | Proposed for independent review, published verbatim |
 | [`PR122_POST_MERGE_ADDENDUM.md`](./PR122_POST_MERGE_ADDENDUM.md) | — | 29 October 2026 | Post-merge status update to the two documents above; see that file's own scope note |
 | [`PR124_P1_COMPLETION_ADDENDUM.md`](./PR124_P1_COMPLETION_ADDENDUM.md) | — | 29 October 2026 | Post-merge status update: P1 (Verifiable Delegation & Intent Binding, PR #124) merged; P2-A/P2-B next; see that file's own scope note |
+| [`STATUS_ADDENDUM_2027-01-01.md`](./STATUS_ADDENDUM_2027-01-01.md) | — | 1 January 2027 | Status update for PRs #125–#182 (`main` at `4cd7bdb`): per-threat T-01…T-12 status with each PR's own residual boundary, red-team corpus, roadmap and fleet-plan status; self-tested, not independently reviewed; see that file's own scope note |
 
 ## Relationship to other `docs/` security content
 
