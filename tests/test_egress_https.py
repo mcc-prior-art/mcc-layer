@@ -104,10 +104,13 @@ def test_http_allowed_only_with_explicit_override(tmp_path):
 
 # ---------------- bad certificates ----------------
 
+# Each TLS refusal below pins its exact verification failure: with an incomplete
+# test certificate (no Authority Key Identifier) every case used to fail for that
+# one unrelated reason on Python 3.13 and passed without testing its property.
 def test_expired_certificate_rejected(tmp_path):
     ca_file, port = _serve_valid(tmp_path, not_before=_now() - 2 * DAY, not_after=_now() - DAY)
     ex = _executor(ca_file)
-    with pytest.raises(httpx.HTTPError):
+    with pytest.raises(httpx.HTTPError, match='certificate has expired'):
         run(ex.execute("http.request", _act(f"https://{HOST}:{port}/x"), authorization=AUTH))
     assert ex.count() == 0
 
@@ -119,7 +122,7 @@ def test_self_signed_certificate_rejected(tmp_path):
     ca_file = write_ca_bundle(tmp_path, ca_cert)  # trusts the CA, not the self-signed leaf
     port = serve_https(_app(), certfile, keyfile)
     ex = _executor(ca_file)
-    with pytest.raises(httpx.HTTPError):
+    with pytest.raises(httpx.HTTPError, match='self-signed certificate'):
         run(ex.execute("http.request", _act(f"https://{HOST}:{port}/x"), authorization=AUTH))
     assert ex.count() == 0
 
@@ -133,7 +136,7 @@ def test_untrusted_ca_rejected(tmp_path):
     ca_b_file = write_ca_bundle(tmp_path, ca_b_cert)
     port = serve_https(_app(), certfile, keyfile)
     ex = _executor(ca_b_file)
-    with pytest.raises(httpx.HTTPError):
+    with pytest.raises(httpx.HTTPError, match='unable to get local issuer certificate'):
         run(ex.execute("http.request", _act(f"https://{HOST}:{port}/x"), authorization=AUTH))
     assert ex.count() == 0
 
@@ -146,7 +149,7 @@ def test_wrong_host_certificate_rejected(tmp_path):
     ca_file = write_ca_bundle(tmp_path, ca_cert)
     port = serve_https(_app(), certfile, keyfile)
     ex = _executor(ca_file)
-    with pytest.raises(httpx.HTTPError):
+    with pytest.raises(httpx.HTTPError, match='Hostname mismatch'):
         run(ex.execute("http.request", _act(f"https://{HOST}:{port}/x"), authorization=AUTH))
     assert ex.count() == 0
 
