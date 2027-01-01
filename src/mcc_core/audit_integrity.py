@@ -588,7 +588,8 @@ class RedisIntegrityStateRegistry:
             pass
 
 
-def integrity_state_registry_from_env(env: Optional[Mapping[str, str]] = None) -> Any:
+def integrity_state_registry_from_env(env: Optional[Mapping[str, str]] = None, *,
+                                      log_name: Optional[str] = None) -> Any:
     """Select an integrity-state registry from configuration.
 
     * ``MCC_AUDIT_INTEGRITY_BACKEND=memory`` (default) -> in-process only.
@@ -599,6 +600,11 @@ def integrity_state_registry_from_env(env: Optional[Mapping[str, str]] = None) -
     ``MCC_REDIS_URL`` raises ``IntegrityConfigError`` instead of quietly
     returning an in-memory registry -- mirrors ``nonce_registry_from_env``/
     ``challenge_registry_from_env``.
+
+    ``log_name`` separates the Redis keys of services that keep different
+    audit logs (``mcc:v1:{env}:integrity:{log_name}``); None keeps the
+    gateway's key. Two services with different logs on one key would be
+    reported as an identity conflict and blocked.
     """
     env = os.environ if env is None else env
     backend = env.get("MCC_AUDIT_INTEGRITY_BACKEND", "memory").strip().lower()
@@ -615,9 +621,10 @@ def integrity_state_registry_from_env(env: Optional[Mapping[str, str]] = None) -
                 "MCC_AUDIT_INTEGRITY_BACKEND=redis requires MCC_REDIS_URL; refusing to "
                 f"fall back to in-memory (non-shared) integrity state ({exc})"
             ) from exc
-        return RedisIntegrityStateRegistry(
-            client, key=redis_keys.singleton_key("integrity", env)
-        )
+        key = redis_keys.singleton_key("integrity", env)
+        if log_name:
+            key = f"{key}:{log_name}"
+        return RedisIntegrityStateRegistry(client, key=key)
     raise IntegrityConfigError(
         f"unknown MCC_AUDIT_INTEGRITY_BACKEND={backend!r}; expected 'memory' or 'redis'"
     )
@@ -1097,3 +1104,111 @@ class AuditIntegrityMonitor:
                 task.cancel()
             except asyncio.CancelledError:
                 pass
+
+
+# --------------------------------------------------------------------------
+# Wiring shared by every service that issues or executes authority
+# (gateway, main.py, egress proxy). Lives here, not in ``gateway/``, because
+# main.py's image ships ``src/`` only.
+# --------------------------------------------------------------------------
+
+def _env_flag(env: Mapping[str, str], name: str) -> bool:
+    return (env.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def audit_integrity_required(env: Mapping[str, str]) -> bool:
+    """Whether the audit-integrity control is mandatory: when asked for
+    (``MCC_REQUIRE_AUDIT_INTEGRITY``), and always in an enforcement
+    deployment, where switching it off is refused."""
+    from .deployment_mode import is_enforcement_mode, refuse_development_settings
+
+    if not is_enforcement_mode(env):
+        return _env_flag(env, "MCC_REQUIRE_AUDIT_INTEGRITY")
+    if (env.get("MCC_REQUIRE_AUDIT_INTEGRITY") or "").strip() and not _env_flag(
+            env, "MCC_REQUIRE_AUDIT_INTEGRITY"):
+        refuse_development_settings(
+            ["MCC_REQUIRE_AUDIT_INTEGRITY is off (the audit chain would not be verified)"])
+    return True
+
+
+def integrity_monitor_from_env(env: Mapping[str, str], audit: Any, time_source: Any = None, *,
+                               log_name: Optional[str] = None) -> "Optional[AuditIntegrityMonitor]":
+    """An ``AuditIntegrityMonitor`` for ``audit`` from the ``MCC_AUDIT_INTEGRITY_*``
+    settings, or None when the configured registry backend is unusable
+    (e.g. ``redis`` without ``MCC_REDIS_URL``) -- never a silent downgrade to
+    in-memory. Callers that require the control turn None into a refusal."""
+    try:
+        registry = integrity_state_registry_from_env(env, log_name=log_name)
+    except IntegrityConfigError:
+        return None
+
+    def _number(key: str, default: float) -> float:
+        raw = (env.get(key) or "").strip()
+        if not raw:
+            return default
+        try:
+            return float(raw)
+        except ValueError as exc:
+            raise RuntimeError(f"{key}={raw!r} is not a valid number") from exc
+
+    return AuditIntegrityMonitor(
+        audit, registry,
+        allow_empty_bootstrap=_env_flag(env, "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP"),
+        freshness_grace_seconds=_number(
+            "MCC_AUDIT_INTEGRITY_FRESHNESS_GRACE_SECONDS", DEFAULT_FRESHNESS_GRACE_SECONDS),
+        periodic_interval_seconds=_number(
+            "MCC_AUDIT_INTEGRITY_INTERVAL_SECONDS", DEFAULT_PERIODIC_INTERVAL_SECONDS),
+        time_source=time_source,
+    )
+
+
+def required_integrity_monitor(env: Mapping[str, str], audit: Any, *, service: str,
+                               time_source: Any = None,
+                               log_name: Optional[str] = None) -> "Optional[AuditIntegrityMonitor]":
+    """The monitor a service must run, or None when the control is not
+    required. When required: builds it, runs the startup verification pass
+    synchronously (before the service can issue or execute anything) and
+    refuses startup (``RuntimeError``) unless it reports HEALTHY.
+
+    Runs before any ASGI event loop exists, so the startup pass uses a
+    throwaway loop and releases its Redis connections inside it (see
+    ``reset_connections_for_new_event_loop``). The caller starts periodic
+    verification on its real loop (``start_periodic_verification``).
+    ``log_name``: see ``integrity_state_registry_from_env``."""
+    if not audit_integrity_required(env):
+        return None
+    monitor = integrity_monitor_from_env(env, audit, time_source, log_name=log_name)
+    if monitor is None:
+        raise RuntimeError(
+            f"{service}: MCC_REQUIRE_AUDIT_INTEGRITY is set but the audit-integrity monitor "
+            "could not be built (check MCC_AUDIT_INTEGRITY_BACKEND / MCC_REDIS_URL); "
+            "refusing fail-open startup"
+        )
+    async def _startup_pass() -> IntegrityState:
+        state = await monitor.run_startup_verification()
+        await monitor.reset_connections_for_new_event_loop()
+        return state
+
+    state = asyncio.run(_startup_pass())
+    if state != IntegrityState.HEALTHY:
+        raise RuntimeError(
+            f"{service}: audit integrity is required (MCC_REQUIRE_AUDIT_INTEGRITY, or "
+            "MCC_DEPLOYMENT_MODE=enforcement) but the startup audit-chain "
+            f"integrity verification did not report HEALTHY (got {state!s}); "
+            "refusing fail-open startup. For the FIRST start with a new, empty audit "
+            "log set MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=1 once and then remove it"
+        )
+    return monitor
+
+
+async def integrity_refusal(monitor: Any) -> Optional[str]:
+    """The refusal reason when ``monitor`` does not currently report HEALTHY,
+    else None (also None without a monitor). For the issuance boundary of a
+    service: checked before any decision token is signed."""
+    if monitor is None:
+        return None
+    state = await monitor.current_state()
+    if state == IntegrityState.HEALTHY:
+        return None
+    return (f"AUDIT_INTEGRITY_NOT_HEALTHY: audit-chain integrity state is "
+            f"{getattr(state, 'value', state)}; no authority is issued")

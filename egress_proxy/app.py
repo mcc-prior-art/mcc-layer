@@ -412,6 +412,18 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
 
     application = FastAPI(title="MCC-Core Enforced Egress Proxy", version=RUNTIME_VERSION)
 
+    integrity_monitor = getattr(runtime, "integrity_monitor", None)
+
+    @application.on_event("startup")
+    async def _start_audit_integrity_monitor() -> None:
+        if integrity_monitor is not None:
+            integrity_monitor.start_periodic_verification()
+
+    @application.on_event("shutdown")
+    async def _stop_audit_integrity_monitor() -> None:
+        if integrity_monitor is not None:
+            await integrity_monitor.stop_periodic_verification()
+
     # F1b: per-principal identity. The egress key used to be ONE service key
     # and ``actor`` a body field, so any key holder chose whose http.egress
     # mandate was evaluated (reproduced on 0315574: actor=agent/egress ->
@@ -573,6 +585,9 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
             if cfg.require_consensus:
                 checks["consensus_verifier"] = (
                     runtime.client.consensus_required and runtime.client.challenges is not None)
+        if integrity_monitor is not None:
+            state = await integrity_monitor.current_state()
+            checks["audit_integrity"] = getattr(state, "value", state) == "HEALTHY"
         redis_required = _redis_required(env)
         checks["redis_required"] = redis_required
         if redis_required:
@@ -584,6 +599,8 @@ def build_app(cfg: EgressSettings, *, env=None, resolver=None) -> FastAPI:
             required.append(checks.get("audit_durable", False))
         if cfg.require_consensus and service is not None:
             required.append(checks.get("consensus_verifier", False))
+        if integrity_monitor is not None:
+            required.append(checks.get("audit_integrity", False))
         if redis_required:
             required.append(checks.get("redis", False))
         ready_now = all(required)
