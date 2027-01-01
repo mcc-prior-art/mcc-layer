@@ -23,7 +23,7 @@ authority -> the EXISTING, unmodified governed execution path.
 This module is deliberately the ONLY new service boundary Phase 2
 introduces. It composes exclusively public primitives this repository
 already ships and already uses elsewhere for the identical purpose
-(``examples/governed_agent/mcc_client.py``, ``gateway/governance_service.py``,
+(``src/mcc_core/governed_client.py``, ``gateway/governance_service.py``,
 ``examples/gpt6_astra_reference/pipeline.py``) -- no new decision logic, no
 new token format, no second Gate, no second ``EnforcementCoordinator``, no
 second durable execution registry, and no proposal-specific actuator bypass.

@@ -46,7 +46,7 @@ from mcc_core.deployment_mode import (
     service_key_problems,
 )
 
-from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole
+from mcc_core.governed_client import GovernedMCCClient, OperatorConsole
 
 from .config import EgressSettings
 from .executor import HTTPEgressExecutor

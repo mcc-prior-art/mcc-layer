@@ -40,7 +40,7 @@ SERVICE_ROOTS = ("gateway", "egress_proxy", "src", "main.py", "examples/governed
 # module -> what this file checks for it. Add a new service here.
 SERVICE_COORDINATORS = {
     "gateway/governance_api.py": "gateway (build_governance_service)",
-    "examples/governed_agent/mcc_client.py": "egress proxy (GovernedMCCClient)",
+    "src/mcc_core/governed_client.py": "egress proxy (GovernedMCCClient)",
     "main.py": "main.py (GovernancePipeline)",
     "gateway/proposal_execution_stack.py": "Pilot Execution API",
 }
@@ -134,7 +134,7 @@ def test_egress_proxy_coordinator_has_every_protection():
     hz = EgressHarness(require_consensus=True, env=dict(INTEGRITY_ENV))
     rt = hz.app.state.egress_service.rt
     assert rt.client.integrity_monitor is rt.integrity_monitor       # issuance boundary too
-    _check("examples/governed_agent/mcc_client.py", rt.client.coordinator,
+    _check("src/mcc_core/governed_client.py", rt.client.coordinator,
            integrity=rt.integrity_monitor, revocations=hz.app.state.mcc_agent_revocations)
 
 

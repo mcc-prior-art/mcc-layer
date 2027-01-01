@@ -56,8 +56,8 @@ from egress_proxy.config import EgressSettings
 from egress_proxy.runtime import build_executor
 from egress_proxy.ssrf import SSRFError, validate_destination
 
-from examples.governed_agent.agent import Agent
-from examples.governed_agent.mcc_client import GovernedMCCClient, OperatorConsole
+from mcc_core.proposed_action import Agent
+from mcc_core.governed_client import GovernedMCCClient, OperatorConsole
 
 from .errors import GovernanceClientError
 from .models import ActionProposal, Decision, GovernanceOutcome
