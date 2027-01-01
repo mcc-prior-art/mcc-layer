@@ -572,13 +572,14 @@ class OperatorConsole:
         """Operator action: the exact stored operation and its review_digest."""
         return await self._approvals.review(approval_id)
 
-    async def approve(self, approval_id: str, *,
-                      review_digest: Optional[str] = None) -> bool:
+    async def approve(self, approval_id: str, *, review_digest: Optional[str] = None,
+                      operator: Optional[str] = None) -> bool:
         """Operator action: grant a pending approval (mints a single-use,
         signed approval mandate inside the ApprovalService). ``review_digest``
-        is the value ``review()`` returned; a wrong one raises."""
+        is the value ``review()`` returned; a wrong one raises. ``operator``
+        is who approved, for the audit record."""
         return await self._approvals.approve(
-            approval_id, review_digest=review_digest) is not None
+            approval_id, review_digest=review_digest, operator=operator) is not None
 
-    async def deny_approval(self, approval_id: str) -> bool:
-        return await self._approvals.deny(approval_id)
+    async def deny_approval(self, approval_id: str, *, operator: Optional[str] = None) -> bool:
+        return await self._approvals.deny(approval_id, operator=operator)

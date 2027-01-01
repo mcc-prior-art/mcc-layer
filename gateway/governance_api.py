@@ -6,7 +6,7 @@ there is no endpoint that reaches the upstream without going through the
 coordinator + gate. Two authentication boundaries:
 
 * **agent** (``X-API-Key``)      — propose/verify/execute.
-* **operator** (``X-Operator-Key``) — approve/deny/invalidate/revoke/trust admin.
+* **operator** (a request signed by a registered operator, or ``X-Operator-Key``) — approve/deny/invalidate/revoke/trust admin.
 
 Mandate routes are mounted here; approval routes are added by
 ``mount_approval_routes`` (separate module surface).
@@ -33,6 +33,7 @@ from .agent_identity import (
 from .governance_service import GovernanceService
 
 from mcc_core.agent_signature import install_agent_auth, resolve_caller
+from mcc_core.operator_signature import install_operator_auth, signed_operator
 from mcc_core.mandate import InMemoryRevocationRegistry
 
 
@@ -240,7 +241,10 @@ def _is_shared_key(presented: Optional[str], api_key: str) -> bool:
     return presented is not None and secrets.compare_digest(presented.encode(), str(api_key).encode())
 
 
-def _auth_deps(api_key: str, operator_key: Optional[str], tenant_id: str, agent_credentials=None):
+def _auth_deps(app: FastAPI, api_key: str, operator_key: Optional[str], tenant_id: str,
+               agent_credentials=None):
+    operators = install_operator_auth(app, operator_key=operator_key, agents=agent_credentials)
+
     def require_agent(request: Request, x_api_key: Optional[str] = Header(default=None)) -> str:
         # Non-identity agent routes: the mount's shared tenant key, or any
         # registered, active per-agent credential OF THIS TENANT (V05).
@@ -257,12 +261,21 @@ def _auth_deps(api_key: str, operator_key: Optional[str], tenant_id: str, agent_
         # field: it is not read from ``req`` anywhere in this module.
         return tenant_id
 
-    def require_operator(x_operator_key: Optional[str] = Header(default=None)) -> str:
+    def require_operator(request: Request,
+                         x_operator_key: Optional[str] = Header(default=None)) -> Optional[str]:
+        """The operator who signed the request; None for the shared key, which
+        does not say who used it."""
+        if operators is not None:
+            operator = signed_operator(request.scope, tenant_id=tenant_id)
+            if operator is None:
+                raise HTTPException(status_code=403, detail="OPERATOR_SIGNATURE_REQUIRED")
+            return operator
         # No operator key configured, or a missing/incorrect one -> no operator
         # actions (fail closed with 403, not a 422 validation error).
-        if not operator_key or x_operator_key != operator_key:
+        if not operator_key or x_operator_key is None or not secrets.compare_digest(
+                x_operator_key.encode(), operator_key.encode()):
             raise HTTPException(status_code=403, detail="INVALID_OPERATOR_KEY")
-        return "operator"
+        return None
 
     return require_agent, require_operator
 
@@ -349,7 +362,7 @@ def mount_mandate_routes(app: FastAPI, service: GovernanceService, *, api_key: s
                          operator_key: Optional[str], tenant_id: str = "pilot",
                          agent_credentials=None) -> None:
     registry, require_identity = _mount_identity(app, service, api_key, tenant_id, agent_credentials)
-    require_agent, require_operator = _auth_deps(api_key, operator_key, tenant_id, registry)
+    require_agent, require_operator = _auth_deps(app, api_key, operator_key, tenant_id, registry)
 
     @app.post("/mandates/verify", response_model=MandateVerifyResponse)
     async def verify_mandate(req: MandateVerifyRequest, _=Depends(require_agent)):
@@ -398,18 +411,20 @@ def mount_mandate_routes(app: FastAPI, service: GovernanceService, *, api_key: s
 
 
     @app.post("/agents/credentials/{credential_id}/revoke", response_model=CredentialRevokeResponse)
-    async def revoke_agent_credential(credential_id: str, _=Depends(require_operator)):
-        """Refuse this agent credential from the next request on, on every
+    async def revoke_agent_credential(credential_id: str, operator=Depends(require_operator)):
+        """Refuse this agent or operator credential from the next request on, on every
         service sharing the revocation list. There is no undo: provision a new
         credential. Mark it revoked in the registry file as well."""
-        if registry is None or not registry.has_credential(credential_id):
+        known = [r for r in (registry, app.state.mcc_operators) if r is not None]
+        if not any(r.has_credential(credential_id) for r in known):
             raise HTTPException(status_code=404, detail="UNKNOWN_AGENT_CREDENTIAL")
         revocations = app.state.mcc_agent_revocations
         if not await revocations.revoke(credential_id):
             raise HTTPException(status_code=503, detail="NOT_REVOKED: the revocation list is unavailable")
         try:                                        # never a reason to keep a credential alive
             service.coordinator.audit.append(
-                {"kind": "agent_credential_revoked", "credential_id": credential_id})
+                {"kind": "agent_credential_revoked", "credential_id": credential_id,
+                 **({"operator": operator} if operator else {})})
             audited = True
         except Exception:  # noqa: BLE001
             audited = False
@@ -424,7 +439,7 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
     create requests and execute the approved single-use mandate. Human approval
     never executes — it only mints bounded authority."""
     registry, require_identity = _mount_identity(app, service, api_key, tenant_id, agent_credentials)
-    require_agent, require_operator = _auth_deps(api_key, operator_key, tenant_id, registry)
+    require_agent, require_operator = _auth_deps(app, api_key, operator_key, tenant_id, registry)
 
     @app.post("/approvals", response_model=ApprovalCreateResponse)
     async def create_approval(req: ApprovalCreateRequest, ident=Depends(require_identity)):
@@ -489,11 +504,11 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
 
     @app.post("/approvals/{request_id}/approve", response_model=ApprovalDecisionResponse)
     async def approve(request_id: str, req: Optional[ApprovalApproveRequest] = None,
-                      _=Depends(require_operator)):
+                      operator=Depends(require_operator)):
         from mcc_core.approvals import ApprovalReviewError
         try:
             mandate = await service.approve(
-                request_id, review_digest=req.review_digest if req else None)
+                request_id, review_digest=req.review_digest if req else None, operator=operator)
         except ApprovalReviewError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         if mandate is None:
@@ -503,14 +518,14 @@ def mount_approval_routes(app: FastAPI, service: GovernanceService, *, api_key: 
         return ApprovalDecisionResponse(request_id=request_id, state="APPROVED", mandate=mandate)
 
     @app.post("/approvals/{request_id}/deny", response_model=ApprovalDecisionResponse)
-    async def deny(request_id: str, _=Depends(require_operator)):
-        if not await service.deny(request_id):
+    async def deny(request_id: str, operator=Depends(require_operator)):
+        if not await service.deny(request_id, operator=operator):
             raise HTTPException(status_code=409, detail="not deniable in current state")
         return ApprovalDecisionResponse(request_id=request_id, state="DENIED")
 
     @app.post("/approvals/{request_id}/invalidate", response_model=ApprovalDecisionResponse)
-    async def invalidate(request_id: str, _=Depends(require_operator)):
-        if not await service.invalidate(request_id):
+    async def invalidate(request_id: str, operator=Depends(require_operator)):
+        if not await service.invalidate(request_id, operator=operator):
             raise HTTPException(status_code=409, detail="not invalidatable in current state")
         return ApprovalDecisionResponse(request_id=request_id, state="INVALIDATED")
 

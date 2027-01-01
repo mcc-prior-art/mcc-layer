@@ -54,25 +54,32 @@ APPROVAL_POLL_INTERVAL_S = float(os.environ.get("MCC_APPROVAL_POLL_INTERVAL_S", 
 
 def _credential():
     """F1b: this container IS one principal. Its OWN provisioned credential
-    (``MCC_AGENT_CREDENTIAL_FILE``) is the only key it holds; the gateway
+    (``MCC_AGENT_CREDENTIAL_FILE``) is the only key it holds. Returns the HTTP
+    client that presents it to the gateway, and the principal. The gateway
     resolves the principal from it and refuses an ``actor`` naming anyone
     else. (``MCC_EGRESS_API_KEY`` + ``MCC_PILOT_PRINCIPAL`` remain only for
     an explicitly legacy-shared-key gateway.)"""
     path = os.environ.get("MCC_AGENT_CREDENTIAL_FILE", "").strip()
     if path:
         cred = json.loads(Path(path).read_text(encoding="utf-8"))
+        if "signing_key" in cred:
+            from mcc_client.request_signing import RequestSigner
+            signer = RequestSigner.from_credential_file(
+                path, audience=os.environ.get("MCC_AGENT_SIGNATURE_AUDIENCE", ""))
+            return signer.httpx_client(timeout=15.0), signer.principal_id
         key, principal = cred.get("api_key"), cred.get("principal_id")
         if not (isinstance(key, str) and key and isinstance(principal, str) and principal):
             sys.exit("MCC_AGENT_CREDENTIAL_FILE is malformed; fail-closed")
-        return key, principal
+        return httpx.Client(headers={"x-api-key": key}, timeout=15.0), principal
     key = os.environ.get("MCC_EGRESS_API_KEY", "")
     if not key:
         sys.exit("set MCC_AGENT_CREDENTIAL_FILE (this agent's own credential); fail-closed")
-    return key, os.environ.get("MCC_PILOT_PRINCIPAL", TRUSTED)
+    return (httpx.Client(headers={"x-api-key": key}, timeout=15.0),
+            os.environ.get("MCC_PILOT_PRINCIPAL", TRUSTED))
 
 
-API_KEY, PRINCIPAL = _credential()
-H = {"x-api-key": API_KEY}
+# Talks to the gateway only; every other call uses a client without credentials.
+AS_AGENT, PRINCIPAL = _credential()
 
 
 def _wait(client: httpx.Client, url: str, *, timeout: float = 60.0) -> None:
@@ -86,13 +93,13 @@ def _wait(client: httpx.Client, url: str, *, timeout: float = 60.0) -> None:
     raise RuntimeError(f"service at {url} did not become reachable")
 
 
-def _execute(client, *, method, url, body, actor, resource, idem, approval_id=None):
+def _execute(*, method, url, body, actor, resource, idem, approval_id=None):
     payload = {"method": method, "url": url, "body": body, "actor": actor,
                "resource": resource, "transaction_id": f"txn-{idem}",
                "idempotency_key": idem}
     if approval_id:
         payload["approval_id"] = approval_id
-    r = client.post(f"{GATEWAY}/v1/http/execute", headers=H, json=payload, timeout=15.0)
+    r = AS_AGENT.post(f"{GATEWAY}/v1/http/execute", json=payload)
     return r.json()
 
 
@@ -108,7 +115,7 @@ def main() -> int:
 
         # F1b: this agent's own key cannot act as another principal.
         other = RESTRICTED if PRINCIPAL == TRUSTED else TRUSTED
-        r = client.post(f"{GATEWAY}/v1/http/execute", headers=H, timeout=15.0, json={
+        r = AS_AGENT.post(f"{GATEWAY}/v1/http/execute", json={
             "method": "POST", "url": f"{PILOT_API}/leads", "body": {"name": "x"},
             "actor": other, "resource": "crm:lead", "transaction_id": f"txn-imp-{PRINCIPAL}",
             "idempotency_key": f"imp-{PRINCIPAL}"})
@@ -132,24 +139,32 @@ def main() -> int:
 def _trusted_phases(planner) -> list:
     failures = []
     with httpx.Client() as client:
-        # ALLOW — trusted agent creates a CRM lead.
-        p = planner.plan("Create a CRM lead for Alice with a campaign budget of 500 EUR")
-        out = _execute(client, method="POST", url=p.url, body=p.body, actor=TRUSTED,
+        # ALLOW — a campaign budget within the mandate cap.
+        p = planner.plan("Set campaign budget to 4000 EUR")
+        out = _execute(method="POST", url=p.url, body=p.body, actor=TRUSTED,
                        resource=p.resource, idem="allow-1")
         print(f"[ALLOW    ] outcome={out['outcome']} executed={out.get('executed')}")
         failures += [] if out.get("executed") else ["ALLOW did not execute"]
 
+        # DENY — the mandate caps ``amount``; a lead has none to check it against.
+        p = planner.plan("Create a CRM lead for Alice with a campaign budget of 500 EUR")
+        out = _execute(method="POST", url=p.url, body=p.body, actor=TRUSTED,
+                       resource=p.resource, idem="deny-lead")
+        print(f"[DENY LEAD] outcome={out['outcome']} executed={out.get('executed')}")
+        failures += [] if out["outcome"] == "DENY" and not out.get("executed") else ["uncapped lead executed"]
+
         # DENY — a method the mandate does not permit (not clampable -> DENY).
-        out = _execute(client, method="DELETE", url=f"{PILOT_API}/leads", body=None,
+        out = _execute(method="DELETE", url=f"{PILOT_API}/leads", body=None,
                        actor=TRUSTED, resource="crm:lead", idem="deny-1")
         print(f"[DENY     ] outcome={out['outcome']} executed={out.get('executed')}")
         failures += [] if not out.get("executed") else ["DENY executed"]
 
         # CONSTRAIN — over-cap budget clamped to the mandate cap; original never sent.
         p = planner.plan("Set campaign budget to 10000 EUR")
-        out = _execute(client, method="POST", url=p.url, body=p.body, actor=TRUSTED,
+        out = _execute(method="POST", url=p.url, body=p.body, actor=TRUSTED,
                        resource=p.resource, idem="constrain-1")
-        sent = (out.get("upstream_body") or {}).get("budget", {}).get("amount")
+        received = json.loads(out.get("upstream_body") or "{}")      # the API's answer, as sent
+        sent = received.get("budget", {}).get("amount")
         print(f"[CONSTRAIN] outcome={out['outcome']} executed={out.get('executed')} sent_amount={sent}")
         failures += [] if (out.get("executed") and sent == 5000) else ["CONSTRAIN not clamped"]
         failures += _bypass_checks(client)
@@ -164,7 +179,7 @@ def _restricted_phases(planner) -> list:
         # It records the (non-secret) request_id for the separate mcc-operator
         # process, then polls by resubmitting its OWN original proposal.
         p = planner.plan("Increase campaign budget to 4000 EUR")
-        out = _execute(client, method="POST", url=p.url, body=p.body, actor=RESTRICTED,
+        out = _execute(method="POST", url=p.url, body=p.body, actor=RESTRICTED,
                        resource=p.resource, idem="escalate-1")
         rid = out.get("approval_request_id")
         print(f"[ESCALATE ] outcome={out['outcome']} approval={rid}")
@@ -178,7 +193,7 @@ def _restricted_phases(planner) -> list:
             out2 = None
             deadline = time.time() + APPROVAL_WAIT_TIMEOUT_S
             while time.time() < deadline:
-                out2 = _execute(client, method="POST", url=p.url, body=p.body, actor=RESTRICTED,
+                out2 = _execute(method="POST", url=p.url, body=p.body, actor=RESTRICTED,
                                 resource=p.resource, idem="escalate-1", approval_id=rid)
                 if out2.get("executed"):
                     break

@@ -56,6 +56,11 @@
 > `/evaluate` request signed by the agent instead of the agent's key, and asks
 > the revocation list. **Open:** the Python agents of the other pilot composes.
 
+> **Status update (F3, all pilots and operators):** the Python agents of the
+> other pilot composes sign too, and so do operators, with a registry of their
+> own instead of the shared operator key. A test over all compose files keeps
+> bearer keys out.
+
 ## 1. Objective and threat model
 
 **Objective.** A fully compromised agent B must not acquire agent A's identity

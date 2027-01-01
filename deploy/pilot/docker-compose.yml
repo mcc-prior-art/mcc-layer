@@ -83,11 +83,17 @@ services:
       # --- mandate trust set (public keys; required in pilot) ---
       MCC_TRUST_CONFIG: "/secrets/trust.pilot.json"
 
-      # --- per-agent identity registry (V05/F1; SHA-256 hashes only) ---
+      # --- per-agent identity registry (V05/F1; public keys only) ---
       # Identity routes (/mandates/execute, /approvals, /consensus/*) and
       # /evaluate-as-an-agent need a registered per-agent credential; the
       # raw key lives only in deploy/pilot/agent-credentials/ (agent side).
       MCC_AGENT_CREDENTIALS_CONFIG: "/secrets/agent_credentials.json"
+      # Agents and operators sign every request (docs/AGENT_IDENTITY.md). No bearer
+      # key works, and there is no shared operator key.
+      MCC_AGENT_SIGNATURE_AUDIENCE: "pilot-gateway"
+      MCC_REQUIRE_SIGNED_AGENTS: "true"
+      MCC_OPERATOR_CREDENTIALS_CONFIG: "/secrets/operator_credentials.json"
+      MCC_GATEWAY_OPERATOR_API_KEY: ""      # an older .env may still set one
 
       # --- mandatory Multi-Context Consensus + gateway-issued challenge ---
       MCC_REQUIRE_CONSENSUS: "1"
@@ -152,10 +158,16 @@ services:
       MCC_EGRESS_ALLOW_HTTP: "true"
       MCC_EGRESS_REQUIRE_CONSENSUS: "false"
       MCC_EGRESS_AUDIT_LOG_PATH: "/data/egress-audit.jsonl"
-      # F1b: per-principal identity (SHA-256 hashes only). The egress service
+      # F1b: per-principal identity (public keys only). The egress service
       # key (MCC_EGRESS_API_KEY) asserts no actor in strict mode; each agent
       # presents its OWN credential and ``actor`` must equal its principal.
       MCC_AGENT_CREDENTIALS_CONFIG: "/secrets/egress_agent_credentials.json"
+      # Agents and operators sign every request (docs/AGENT_IDENTITY.md). No bearer
+      # key works, and there is no shared operator key.
+      MCC_AGENT_SIGNATURE_AUDIENCE: "pilot-egress"
+      MCC_REQUIRE_SIGNED_AGENTS: "true"
+      MCC_OPERATOR_CREDENTIALS_CONFIG: "/secrets/egress_operator_credentials.json"
+      MCC_EGRESS_OPERATOR_API_KEY: ""       # an older .env may still set one
       MCC_EGRESS_TENANT_ID: "governed-agent-demo"
       MCC_REDIS_URL: "redis://redis:6379/0"
       MCC_NONCE_BACKEND: "redis"
@@ -163,9 +175,11 @@ services:
       MCC_VELOCITY_BACKEND: "redis"
       MCC_APPROVAL_BACKEND: "redis"
       MCC_CHALLENGE_BACKEND: "redis"
+      MCC_REVOCATION_BACKEND: "redis"
     networks: [app_frontend, egress_external, mcc_internal]
     volumes:
       - ./secrets/egress_agent_credentials.json:/secrets/egress_agent_credentials.json:ro
+      - ./secrets/egress_operator_credentials.json:/secrets/egress_operator_credentials.json:ro
       - mcc-egress-audit:/data
     ports:
       # Env-overridable host port (see the gateway note above); container port unchanged.
@@ -207,6 +221,7 @@ services:
       # into agent-credentials/egress/), mounted read-only into THIS container
       # only. It holds no egress service key, operator key or other agent's key.
       MCC_AGENT_CREDENTIAL_FILE: "/run/mcc-agent/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "pilot-egress"
       MCC_UPSTREAM_DIRECT: "http://upstream-echo:9100/charge"
       MCC_UPSTREAM_VIA_PROXY: "http://upstream-echo:9100/charge"
     networks: [app_frontend]

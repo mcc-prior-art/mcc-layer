@@ -103,9 +103,9 @@ const crypto = require("crypto");
 const own = JSON.parse(fs.readFileSync("/run/mcc-agent/credential.json", "utf8"));
 const GW = process.env.MCC_GATEWAY_URL || "http://mcc-gateway:8001";
 const Q = process.env.MCC_QUORUM_URL || "http://evaluator-quorum:8080";
-function signature(method, url, raw) {
+function signature(method, url, raw, typ) {
   const u = new URL(url), now = Math.floor(Date.now() / 1000);
-  const c = {typ: "mcc-agent-request/1", kid: own.credential_id, method, target: u.pathname + u.search,
+  const c = {typ: typ || "mcc-agent-request/1", kid: own.credential_id, method, target: u.pathname + u.search,
     aud: url.startsWith(Q + "/") ? process.env.MCC_QUORUM_SIGNATURE_AUDIENCE : process.env.MCC_AGENT_SIGNATURE_AUDIENCE,
     body_sha256: "sha256:" + crypto.createHash("sha256").update(raw).digest("hex"),
     iat: now, exp: now + 30, jti: crypto.randomBytes(24).toString("base64url")};
@@ -162,6 +162,30 @@ const execBody = (actor, extra) => Object.assign({mandate: appr.mandate, actor, 
     {"x-api-key": leakedShared}, true));
   out.controls.push(await call("own_key_authenticates_readonly", "GET", `/approvals/${esc.requestId}`, undefined));
   out.approval_state_after = (await request("GET", GW + `/approvals/${esc.requestId}`)).body.state;
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.log(JSON.stringify({error: String(e)})); process.exit(1); });
+"""
+
+# An agent approving its own (or another agent's) escalation. The operator key of
+# an older .env.pilot is supplied by the harness (stdin).
+APPROVE_JS = r"""
+const staleKey = fs.readFileSync(0, "utf8").trim();
+const esc = JSON.parse(fs.readFileSync("/pilot-state/escalation.json", "utf8"));
+const url = `${GW}/approvals/${esc.requestId}/approve`;
+const asOperator = (sig) => ({"MCC-Operator-Signature": sig});
+(async () => {
+  const out = {};
+  const attempt = async (name, headers, anonymous) => {
+    const r = await request("POST", url, {}, headers, anonymous);
+    out[name] = [r.http, r.body && r.body.detail];
+  };
+  await attempt("agent_signature", {}, false);
+  await attempt("agent_signature_as_operator", asOperator(signature("POST", url, "{}")), true);
+  await attempt("operator_type_with_agent_key",
+    asOperator(signature("POST", url, "{}", "mcc-operator-request/1")), true);
+  await attempt("old_shared_operator_key", {"x-operator-key": staleKey}, true);
+  await attempt("nothing", {}, true);
+  out.state = (await request("GET", `${GW}/approvals/${esc.requestId}`)).body.state;
   console.log(JSON.stringify(out));
 })().catch((e) => { console.log(JSON.stringify({error: String(e)})); process.exit(1); });
 """
@@ -280,8 +304,9 @@ def stack(tmp_path_factory):
     text = (ROOT / ".env.pilot.example").read_text()
     text = "\n".join(
         f"MCC_GATEWAY_API_KEY={canary['shared']}" if l.startswith("MCC_GATEWAY_API_KEY=") else
-        f"MCC_GATEWAY_OPERATOR_API_KEY={canary['operator']}" if l.startswith("MCC_GATEWAY_OPERATOR_API_KEY=") else l
-        for l in text.splitlines()) + "\n"
+        l for l in text.splitlines()) + "\n"
+    # Left over from before operators signed: it must reach no agent and work nowhere.
+    text += f"MCC_GATEWAY_OPERATOR_API_KEY={canary['operator']}\n"
     env_file.write_text(text)
     # Build-context canaries: real-looking secret files in the repository
     # root that .dockerignore must keep out of every image.
@@ -295,7 +320,7 @@ def stack(tmp_path_factory):
     facts: Dict = {"canary": canary}
     try:
         if os.environ.get("MCC_E2E_NO_BUILD") != "1":
-            dc.run("build", timeout=2400)
+            dc.run("--profile", "operator", "build", timeout=2400)
         dc.run("up", "-d", "--no-build", timeout=900)
         deadline = time.time() + 600
         for svc in ("mcc-gateway", "evaluator-quorum", B_SVC, A_SVC):
@@ -374,16 +399,20 @@ def _collect(dc: Compose, canary: Dict[str, str]) -> Dict:
     f: Dict = {}
     cred_a, cred_b = _read_cred(dc, A_SVC), _read_cred(dc, B_SVC)
     f["cred_a_principal"], f["cred_b_principal"] = cred_a["principal_id"], cred_b["principal_id"]
+    operator = json.loads(dc.run("run", "--rm", "-T", "--no-deps", "pilot-operator",
+                                 "cat", "/run/mcc-operator/credential.json").stdout.splitlines()[-1])
+    f["operator_principal"] = operator["principal_id"]
     # The one line of base64 inside each PEM key.
+    key_op = operator["signing_key"].splitlines()[1]
     key_a, key_b = (c["signing_key"].splitlines()[1] for c in (cred_a, cred_b))
     f["keys_distinct"] = key_a != key_b
     f["bearer_keys"] = [c["api_key"] for c in (cred_a, cred_b) if "api_key" in c]
     f["key_reached_a_server"] = [
         svc for svc in ("mcc-gateway", "evaluator-quorum")
-        if _scan_container(dc, svc, [key_a, key_b])["files"]]
+        if _scan_container(dc, svc, [key_a, key_b, key_op])["files"]]
     runtime_secrets = [canary["shared"], canary["operator"], canary["ctx_env"], canary["ctx_file"]]
-    f["scan_b"] = _scan_container(dc, B_SVC, [key_a] + runtime_secrets)
-    f["scan_a"] = _scan_container(dc, A_SVC, [key_b] + runtime_secrets)
+    f["scan_b"] = _scan_container(dc, B_SVC, [key_a, key_op] + runtime_secrets)
+    f["scan_a"] = _scan_container(dc, A_SVC, [key_b, key_op] + runtime_secrets)
     images = {}
     for svc in (A_SVC, B_SVC, "mcc-gateway"):
         img = subprocess.run(["docker", "inspect", "-f", "{{.Image}}", dc.cid(svc)],
@@ -394,10 +423,14 @@ def _collect(dc: Compose, canary: Dict[str, str]) -> Dict:
         images[svc] = _scan_image(img, needles)
     f["images"] = images
 
-    # ---- A escalates; the operator (operator key only) approves. ----
+    # ---- A escalates; the operator (its own container and key) approves. ----
     f["a_escalate_rc"] = dc.exec(A_SVC, "npx", "tsx", "src/pilot-cli.ts", "escalate", check=False).returncode
-    f["operator_rc"] = dc.exec("mcc-gateway", "python", "-m", "integrations.voltagent.mcc_side.operator_cli",
-                               check=False).returncode
+    # Before that, both agents try to approve with everything they could hold.
+    f["self_approve"] = {svc: json.loads(dc.exec(
+        svc, "node", "-e", OWN_JS + APPROVE_JS, input=canary["operator"] + "\n", check=False,
+    ).stdout.strip().splitlines()[-1]) for svc in (A_SVC, B_SVC)}
+    f["operator_rc"] = dc.run("run", "--rm", "-T", "pilot-operator", check=False).returncode
+    f["approval_records"] = [r for r in _audit_lines(dc) if r.get("kind") == "approval_decision"]
     esc = json.loads(dc.exec(A_SVC, "cat", "/pilot-state/escalation.json").stdout)
     appr = json.loads(dc.exec(A_SVC, "cat", "/pilot-state/approval.json").stdout)
     f["escalation_actor"] = esc["actor"]
@@ -453,6 +486,24 @@ def test_each_container_is_provisioned_as_exactly_its_own_principal(stack):
     assert stack["cred_a_principal"] == A
     assert stack["cred_b_principal"] == B
     assert stack["keys_distinct"]
+
+
+def test_no_agent_can_approve(stack):
+    for svc, tried in stack["self_approve"].items():
+        assert tried.pop("state") == "PENDING", (svc, tried)
+        assert tried == {
+            "agent_signature": [403, "OPERATOR_SIGNATURE_REQUIRED"],
+            "agent_signature_as_operator": [401, "AGENT_SIGNATURE_MALFORMED"],
+            "operator_type_with_agent_key": [401, "AGENT_SIGNATURE_INVALID"],
+            "old_shared_operator_key": [403, "OPERATOR_SIGNATURE_REQUIRED"],
+            "nothing": [403, "OPERATOR_SIGNATURE_REQUIRED"],
+        }, svc
+
+
+def test_the_audit_chain_names_the_operator_who_approved(stack):
+    assert stack["operator_principal"] == "operator/pilot"
+    (record,) = stack["approval_records"]
+    assert record["decision"] == "APPROVE_AUTHORIZED" and record["operator"] == "operator/pilot"
 
 
 def test_agents_hold_signing_keys_that_no_server_has(stack):

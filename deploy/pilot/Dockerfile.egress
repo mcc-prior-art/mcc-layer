@@ -16,7 +16,10 @@ COPY src /app/src
 COPY gateway /app/gateway
 COPY egress_proxy /app/egress_proxy
 COPY examples /app/examples
+COPY sdk /app/sdk
 COPY deploy/pilot/egress_agent.py /app/egress_agent.py
+
+ENV PYTHONPATH=/app/src:/app:/app/sdk/python/src
 
 RUN mkdir -p /data && chown -R mcc:mcc /data /app
 USER mcc

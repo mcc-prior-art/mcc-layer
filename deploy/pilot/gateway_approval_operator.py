@@ -7,6 +7,7 @@ shape (``/approvals/{id}/approve``): ``docker-compose.notify-pilot.yml``
 ``docker-compose.reference-agent.yml`` (``reference-agent-operator``, paired
 with ``reference_agent_runner.py``'s ESCALATE scenario). Runs inside its OWN
 container, SEPARATE from the agent. Holds ONLY
+its own operator signing key (``MCC_OPERATOR_CREDENTIAL_FILE``), or the shared
 ``MCC_GATEWAY_OPERATOR_API_KEY`` -- not ``MCC_GATEWAY_API_KEY``.
 
 Credential separation (AUTHORITY_CREDENTIALS ∩ EXECUTION_CREDENTIALS = ∅):
@@ -49,18 +50,31 @@ from typing import Any, Dict
 import httpx
 
 GATEWAY = os.environ.get("MCC_GATEWAY_URL", "http://mcc-gateway:8001")
-OP_KEY = os.environ.get("MCC_GATEWAY_OPERATOR_API_KEY", "")
+CREDENTIAL_FILE = os.environ.get("MCC_OPERATOR_CREDENTIAL_FILE", "").strip()
+OP_KEY = "" if CREDENTIAL_FILE else os.environ.get("MCC_GATEWAY_OPERATOR_API_KEY", "")
 STATE_DIR = Path(os.environ.get("MCC_PILOT_STATE_DIR", "/pilot-state"))
 STATE_PATH = STATE_DIR / "escalation.json"
 RESULT_PATH = STATE_DIR / "escalation_result.json"
 POLL_INTERVAL_S = float(os.environ.get("MCC_OPERATOR_POLL_INTERVAL_S", "1.0"))
 
 
+def _client(timeout: float) -> httpx.Client:
+    """Signs every request with this operator's own key if it was provisioned
+    with one (``MCC_OPERATOR_CREDENTIAL_FILE``). Otherwise the requests carry the
+    shared operator key."""
+    if not CREDENTIAL_FILE:
+        return httpx.Client(timeout=timeout)
+    from mcc_client.request_signing import OperatorRequestSigner
+    signer = OperatorRequestSigner.from_credential_file(
+        CREDENTIAL_FILE, audience=os.environ.get("MCC_AGENT_SIGNATURE_AUDIENCE", ""))
+    return signer.httpx_client(timeout=timeout)
+
+
 def _process_one(client: httpx.Client, state: Dict[str, Any]) -> Dict[str, Any]:
     # The ONLY field trusted from the agent-written state file: a pointer to
     # the server's own authoritative pending-approval record.
     request_id = state["requestId"]
-    op_h = {"x-operator-key": OP_KEY}
+    op_h = {"x-operator-key": OP_KEY} if OP_KEY else {}
 
     r = client.post(f"{GATEWAY}/approvals/{request_id}/approve", json={}, headers=op_h)
     if r.status_code != 200:
@@ -75,8 +89,9 @@ def _process_one(client: httpx.Client, state: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def main() -> int:
-    if not OP_KEY:
-        print("FAILED: no operator key configured (MCC_GATEWAY_OPERATOR_API_KEY); "
+    if not (OP_KEY or CREDENTIAL_FILE):
+        print("FAILED: no operator credential configured (MCC_OPERATOR_CREDENTIAL_FILE or "
+              "MCC_GATEWAY_OPERATOR_API_KEY); "
               "operator actions are disabled (fail-closed).")
         return 1
 
@@ -86,7 +101,7 @@ def main() -> int:
     print("  holds the operator key only -- no MCC_GATEWAY_API_KEY, no execute route")
     print("=" * 64)
 
-    with httpx.Client(timeout=15.0) as client:
+    with _client(15.0) as client:
         while True:
             if STATE_PATH.exists():
                 try:

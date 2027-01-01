@@ -11,7 +11,7 @@
 #                   execution gate + governed HTTPS executor + audit. The ONLY
 #                   service that performs the outbound call to pilot-api.
 #   agent-credentials-init — one-shot, network-less provisioning (F1b): one
-#                   credential per agent principal + the gateway's hash-only registry.
+#                   credential per agent principal + the gateway's registry of public keys.
 #   mcc-agent     — the governed agent runner as agent/crm: proposes + submits
 #                   to mcc-gateway. Holds ONLY its own credential -- no operator key.
 #   mcc-agent-escalate — the same runner as agent/intern (ESCALATE path), in its
@@ -42,9 +42,10 @@ networks:
   gov_internal:
 
 volumes:
+  operator-cred:
   mcc-agent-audit:
   mcc-pilot-state:
-  # F1b: hash-only registry (gateway, ro) + one credential volume per agent.
+  # F1b: registry of public keys (gateway, ro) + one credential volume per agent.
   agent-registry:
   agent-cred-crm:
   agent-cred-intern:
@@ -78,13 +79,12 @@ services:
       dockerfile: deploy/pilot/Dockerfile.agent-pilot
     # F1b -- TRUSTED PROVISIONING BOUNDARY (one-shot, no network). A fresh
     # random credential per agent into THAT agent's own volume, and the
-    # gateway's registry (SHA-256 hashes only). No agent key is committed.
+    # gateway's registry (public keys only). No agent key is committed.
     user: "0:0"
     network_mode: none
     command:
       - "python"
-      - "-m"
-      - "gateway.agent_provisioning"
+      - "/app/provision_credentials.py"
       - "--registry"
       - "/registry/agent_credentials.json"
       - "--tenant-id"
@@ -95,7 +95,12 @@ services:
       - "agent/crm=/creds/crm"
       - "--agent"
       - "agent/intern=/creds/intern"
+      - "--operator"
+      - "operator/pilot=/creds/operator"
+      - "--operator-registry"
+      - "/registry/operator_credentials.json"
     volumes:
+      - operator-cred:/creds/operator
       - agent-registry:/registry
       - agent-cred-crm:/creds/crm
       - agent-cred-intern:/creds/intern
@@ -108,12 +113,16 @@ services:
     environment:
       # Governed gateway config (the verdict comes from MCC-Core authority).
       # F1b: the service key asserts no actor (strict mode); each agent is
-      # resolved from its OWN credential via the hash-only registry and its
+      # resolved from its OWN credential via the registry of public keys and its
       # ``actor`` must equal that principal.
       MCC_EGRESS_API_KEY: "agent-key"
       MCC_AGENT_CREDENTIALS_CONFIG: "/registry/agent_credentials.json"
       MCC_EGRESS_TENANT_ID: "governed-agent-demo"
-      MCC_EGRESS_OPERATOR_API_KEY: "op-key"
+      # Agents and operators sign every request (docs/AGENT_IDENTITY.md). No bearer
+      # key works, and there is no shared operator key.
+      MCC_AGENT_SIGNATURE_AUDIENCE: "governed-agent-gateway"
+      MCC_REQUIRE_SIGNED_AGENTS: "true"
+      MCC_OPERATOR_CREDENTIALS_CONFIG: "/registry/operator_credentials.json"
       # Independent authority-side policy (PROPOSAL != PERMISSION): an
       # authenticated operator key alone no longer suffices to grant an
       # ESCALATE approval -- this exact, independently configured policy
@@ -136,6 +145,7 @@ services:
       MCC_IDEMPOTENCY_BACKEND: "redis"
       MCC_VELOCITY_BACKEND: "redis"
       MCC_APPROVAL_BACKEND: "redis"
+      MCC_REVOCATION_BACKEND: "redis"
       # Clock-skew hardening (PR #122): resolve `now` for approval/mandate/
       # gate validity checks from this SAME shared, validated Redis clock
       # rather than each gateway instance's own local clock.
@@ -172,6 +182,7 @@ services:
       # F1b: this container IS agent/crm. It holds ONLY its own credential
       # (read-only volume) -- no service key, operator key or other agent key.
       MCC_AGENT_CREDENTIAL_FILE: "/run/mcc-agent/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "governed-agent-gateway"
       MCC_EGRESS_EGRESS_ACTOR_MANDATE: "agent/crm"
       MCC_PILOT_STATE_DIR: "/pilot-state"
     volumes:
@@ -193,6 +204,7 @@ services:
       MCC_GATEWAY_URL: "http://mcc-gateway:8090"
       PILOT_API_BASE: "http://pilot-api:9100"
       MCC_AGENT_CREDENTIAL_FILE: "/run/mcc-agent/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "governed-agent-gateway"
       MCC_EGRESS_EGRESS_ACTOR_MANDATE: "agent/crm"
       MCC_PILOT_STATE_DIR: "/pilot-state"
     volumes:
@@ -214,9 +226,12 @@ services:
     # behalf even if compromised.
     environment:
       MCC_GATEWAY_URL: "http://mcc-gateway:8090"
-      MCC_EGRESS_OPERATOR_API_KEY: "op-key"
+      # Its own signing key (read-only volume, in no other container).
+      MCC_OPERATOR_CREDENTIAL_FILE: "/run/mcc-operator/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "governed-agent-gateway"
       MCC_PILOT_STATE_DIR: "/pilot-state"
     volumes:
+      - operator-cred:/run/mcc-operator:ro
       - mcc-pilot-state:/pilot-state
     networks: [agent_edge]
     depends_on:

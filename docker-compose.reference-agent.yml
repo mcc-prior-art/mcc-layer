@@ -21,7 +21,7 @@
 #                        its OWN container with its OWN credential.
 #   agent-credentials-init — one-shot TRUSTED provisioner (no network): one
 #                        credential per agent into its own volume + a
-#                        SHA-256-only registry for the gateway.
+#                        public-key registry for the gateway.
 #   reference-agent-operator — SEPARATE process/container/credential holder from
 #                        reference-agent. Holds the operator key. Watches a
 #                        shared, non-secret state file (the pending approval's
@@ -71,15 +71,14 @@ services:
       dockerfile: deploy/pilot/Dockerfile.reference-agent
     # V05 (part 2) -- TRUSTED PROVISIONING BOUNDARY (one-shot, no network).
     # Generates a fresh random credential per agent into THAT agent's own
-    # volume and the gateway's registry (SHA-256 hashes only) into
+    # volume and the gateway's registry (public keys only) into
     # agent-registry. The only container that ever sees more than one raw
     # agent key; no agent key is committed anywhere in the repository.
     user: "0:0"
     network_mode: none
     command:
       - "python"
-      - "-m"
-      - "gateway.agent_provisioning"
+      - "/app/provision_credentials.py"
       - "--registry"
       - "/registry/agent_credentials.json"
       - "--tenant-id"
@@ -90,7 +89,12 @@ services:
       - "agent/notify-bot=/creds/notify-bot"
       - "--agent"
       - "agent/unknown=/creds/unknown"
+      - "--operator"
+      - "operator/pilot=/creds/operator"
+      - "--operator-registry"
+      - "/registry/operator_credentials.json"
     volumes:
+      - operator-cred:/creds/operator
       - agent-registry:/registry
       - agent-cred-notify-bot:/creds/notify-bot
       - agent-cred-unknown:/creds/unknown
@@ -102,7 +106,11 @@ services:
     command: ["uvicorn", "gateway.app:app", "--host", "0.0.0.0", "--port", "8001"]
     environment:
       MCC_GATEWAY_API_KEY: "demo-key"
-      MCC_GATEWAY_OPERATOR_API_KEY: "op-key"
+      # Agents and operators sign every request (docs/AGENT_IDENTITY.md). No bearer
+      # key works, and there is no shared operator key.
+      MCC_AGENT_SIGNATURE_AUDIENCE: "reference-gateway"
+      MCC_REQUIRE_SIGNED_AGENTS: "true"
+      MCC_OPERATOR_CREDENTIALS_CONFIG: "/registry/operator_credentials.json"
       # Independent authority-side policy (PROPOSAL != PERMISSION): an
       # authenticated operator key alone no longer suffices to grant an
       # ESCALATE approval -- this exact, independently configured policy
@@ -110,7 +118,7 @@ services:
       # reference-agent nor reference-agent-operator reads or supplies this
       # file.
       MCC_AUTHORITY_POLICY_CONFIG: "/app/authority_policy.notify.json"
-      # V05 (part 2): the per-agent credential registry -- SHA-256 hashes only,
+      # V05 (part 2): the per-agent credential registry -- public keys only,
       # written by agent-credentials-init into the read-only agent-registry
       # volume. The gateway never sees a raw agent key.
       MCC_AGENT_CREDENTIALS_CONFIG: "/registry/agent_credentials.json"
@@ -127,6 +135,7 @@ services:
       MCC_VELOCITY_BACKEND: "redis"
       MCC_APPROVAL_BACKEND: "redis"
       MCC_CHALLENGE_BACKEND: "redis"
+      MCC_REVOCATION_BACKEND: "redis"
       # Clock-skew hardening (PR #122): resolve `now` for approval/mandate/
       # gate validity checks from this SAME shared, validated Redis clock
       # rather than each gateway instance's own local clock.
@@ -163,6 +172,7 @@ services:
       # provisioned credential (read-only volume) -- never the provisioning
       # map, the tenant's shared key, another agent's key or the operator key.
       MCC_AGENT_CREDENTIAL_FILE: "/run/mcc-agent/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "reference-gateway"
       MCC_PILOT_STATE_DIR: "/pilot-state"
     volumes:
       - refagent-pilot-state:/pilot-state
@@ -190,6 +200,7 @@ services:
       # provisioned credential (read-only volume) -- never the provisioning
       # map, the tenant's shared key, another agent's key or the operator key.
       MCC_AGENT_CREDENTIAL_FILE: "/run/mcc-agent/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "reference-gateway"
       MCC_PILOT_STATE_DIR: "/pilot-state"
     volumes:
       - refagent-pilot-state:/pilot-state
@@ -212,9 +223,12 @@ services:
     # call with its own key once a mandate is granted.
     environment:
       MCC_GATEWAY_URL: "http://mcc-gateway:8001"
-      MCC_GATEWAY_OPERATOR_API_KEY: "op-key"
+      # Its own signing key (read-only volume, in no other container).
+      MCC_OPERATOR_CREDENTIAL_FILE: "/run/mcc-operator/credential.json"
+      MCC_AGENT_SIGNATURE_AUDIENCE: "reference-gateway"
       MCC_PILOT_STATE_DIR: "/pilot-state"
     volumes:
+      - operator-cred:/run/mcc-operator:ro
       - refagent-pilot-state:/pilot-state
     networks: [agent_edge]
     depends_on:
@@ -222,6 +236,7 @@ services:
         condition: service_healthy
 
 volumes:
+  operator-cred:
   agent-registry:
   agent-cred-notify-bot:
   agent-cred-unknown:

@@ -14,6 +14,8 @@ COPY src /app/src
 COPY gateway /app/gateway
 COPY egress_proxy /app/egress_proxy
 COPY examples /app/examples
+COPY sdk /app/sdk
+COPY deploy/pilot/provision_credentials.py /app/provision_credentials.py
 COPY pilot_api /app/pilot_api
 COPY deploy/pilot/governed_agent_compose_demo.py /app/governed_agent_compose_demo.py
 COPY deploy/pilot/governed_agent_pilot_operator.py /app/governed_agent_pilot_operator.py
@@ -23,7 +25,7 @@ COPY deploy/pilot/governed_agent_pilot_operator.py /app/governed_agent_pilot_ope
 # env var).
 COPY deploy/pilot/authority_policy.egress.json /app/authority_policy.egress.json
 
-ENV PYTHONPATH=/app/src:/app
+ENV PYTHONPATH=/app/src:/app:/app/sdk/python/src
 
 RUN mkdir -p /data /pilot-state && chown -R mcc:mcc /data /pilot-state /app
 USER mcc

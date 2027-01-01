@@ -44,7 +44,7 @@ from .models import (
     Payload,
     Verdict,
 )
-from .request_signing import RequestSigner
+from .request_signing import OperatorRequestSigner, RequestSigner
 from .transport import Transport
 
 Authorization = Union[ApprovalAuthorization, MandateAuthorization, ConsensusAuthorization]
@@ -65,12 +65,14 @@ class MCCClient:
         max_safe_retries: int = 2,
         transport: Optional[Transport] = None,
         request_signer: Optional[RequestSigner] = None,
+        operator_signer: Optional[OperatorRequestSigner] = None,
     ) -> None:
-        if transport is not None and request_signer is not None:
-            raise ValueError("give the request_signer to the transport")
+        if transport is not None and (request_signer is not None or operator_signer is not None):
+            raise ValueError("give the signers to the transport")
         self._t = transport or Transport(
             base_url, api_key=api_key, operator_key=operator_key,
-            timeout=timeout, max_safe_retries=max_safe_retries, request_signer=request_signer)
+            timeout=timeout, max_safe_retries=max_safe_retries, request_signer=request_signer,
+            operator_signer=operator_signer)
 
     def close(self) -> None:
         self._t.close()

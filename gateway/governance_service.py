@@ -822,17 +822,19 @@ class GovernanceService:
         return await self.approvals.review(request_id)
 
     async def approve(self, request_id: str, *,
-                      review_digest: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                      review_digest: Optional[str] = None,
+                      operator: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Human approval mints a scoped, signed, single-use approval mandate.
         It does not execute anything. Raises ``ApprovalReviewError`` when the
         review digest is wrong, or missing while required."""
-        return await self.approvals.approve(request_id, review_digest=review_digest)
+        return await self.approvals.approve(
+            request_id, review_digest=review_digest, operator=operator)
 
-    async def deny(self, request_id: str) -> bool:
-        return await self.approvals.deny(request_id)
+    async def deny(self, request_id: str, *, operator: Optional[str] = None) -> bool:
+        return await self.approvals.deny(request_id, operator=operator)
 
-    async def invalidate(self, request_id: str) -> bool:
-        return await self.approvals.invalidate(request_id)
+    async def invalidate(self, request_id: str, *, operator: Optional[str] = None) -> bool:
+        return await self.approvals.invalidate(request_id, operator=operator)
 
     async def execute_with_approval(
         self, *, mandate: Any, actor: str, action: str, resource: Optional[str],

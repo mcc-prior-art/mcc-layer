@@ -21,9 +21,11 @@ other) and writes the gateway's registry with SHA-256 hashes only.
   key instead of a bearer key, and the registry holds public keys. This package
   is part of the running gateway and never handles private keys, so whoever
   provisions such agents passes in the tool that makes them (``signing_keys``,
-  e.g. ``integrations.voltagent.mcc_side.provision_agents``). An existing bearer
+  ``deploy/pilot/provision_credentials.py``). An existing bearer
   credential is replaced by a signing one; the way back is refused, because it
   would quietly weaken the agent.
+* ``--operator`` does the same for operators (``mcc_core.operator_signature``),
+  who always sign, into a registry of their own.
 
 Agent side
 ----------
@@ -102,11 +104,23 @@ def agent_credential_from_env(env=None) -> AgentCredential:
     environment (``MCC_AGENT_API_KEYS``) is refused outright: an agent must
     never be handed other principals' credentials, even to filter them."""
     env = os.environ if env is None else env
+    refuse_provisioning_map(env)
+    return load_agent_credential(env.get("MCC_AGENT_CREDENTIAL_FILE"))
+
+
+def refuse_provisioning_map(env=None) -> None:
+    env = os.environ if env is None else env
     if (env.get("MCC_AGENT_API_KEYS") or "").strip():
         raise AgentCredentialFileError(
             "MCC_AGENT_API_KEYS must never be given to an agent; provision one "
             "credential file per agent (MCC_AGENT_CREDENTIAL_FILE)")
-    return load_agent_credential(env.get("MCC_AGENT_CREDENTIAL_FILE"))
+
+
+def holds_signing_key(path: str) -> bool:
+    """Whether the credential file is one to sign with
+    (``mcc_client.request_signing.RequestSigner.from_credential_file``)."""
+    doc = _read_json(path)
+    return isinstance(doc, dict) and "signing_key" in doc
 
 
 # ---------------------------------------------------------------- provisioning
@@ -124,8 +138,8 @@ def _issue(tenant_id: str, principal: str, signing_keys: Any) -> Dict[str, str]:
 
 def _signs(path: str) -> bool:
     try:
-        return "signing_key" in _read_json(path)
-    except (AgentCredentialFileError, TypeError):
+        return holds_signing_key(path)
+    except AgentCredentialFileError:
         return False
 
 
@@ -164,11 +178,11 @@ def _write_private(path: str, data: str, mode: int, owner: Optional[Tuple[int, i
 
 def provision(*, registry_path: str, tenant_id: str, agents: List[Tuple[str, str]],
               rotate: frozenset = frozenset(), owner: Optional[Tuple[int, int]] = None,
-              signing_keys: Any = None) -> Dict[str, str]:
+              signing_keys: Any = None, section: str = "agents") -> Dict[str, str]:
     """Ensure each ``(principal_id, directory)`` holds exactly its own
     credential, then write the registry (hashes, or with ``signing_keys``
     public keys, only). Returns principal -> credential_id (never a key). Fail-closed
-    on any ambiguity."""
+    on any ambiguity. ``section`` "operators" writes a registry of operators."""
     signed = signing_keys is not None
     if not tenant_id or tenant_id != tenant_id.strip():
         raise ValueError("tenant_id must be a non-empty, unpadded string")
@@ -209,9 +223,8 @@ def provision(*, registry_path: str, tenant_id: str, agents: List[Tuple[str, str
                         "principal_id": principal, "status": "active", **proof})
         issued[principal] = credential["credential_id"]
 
-    config = {"agents": entries}
-    AgentCredentialRegistry.from_config(config)          # the gateway's own strict validation
-    _write_private(registry_path, json.dumps(config, indent=2), 0o444, None)
+    AgentCredentialRegistry(entries)                     # the gateway's own strict validation
+    _write_private(registry_path, json.dumps({section: entries}, indent=2), 0o444, None)
     return issued
 
 
@@ -237,16 +250,40 @@ def main(argv=None, *, signing_keys: Any = None) -> int:
                     metavar="PRINCIPAL=DIR", help="one per agent; DIR is that agent's own credential directory")
     ap.add_argument("--rotate", action="append", default=[], metavar="PRINCIPAL")
     ap.add_argument("--owner", type=_parse_owner, help="UID:GID that owns each credential file (the agent's runtime user)")
+    ap.add_argument("--operator", action="append", type=_parse_agent, default=[],
+                    metavar="PRINCIPAL=DIR", help="one per operator, as --agent")
+    ap.add_argument("--operator-registry", help="registry for MCC_OPERATOR_CREDENTIALS_CONFIG")
+    ap.add_argument("--operator-owner", type=_parse_owner, help="UID:GID of the operators (default: --owner)")
     args = ap.parse_args(argv)
+    if bool(args.operator) != bool(args.operator_registry):
+        ap.error("--operator and --operator-registry go together")
+    if args.operator and signing_keys is None:
+        ap.error("operators sign their requests: use deploy/pilot/provision_credentials.py")
+    agents, operators = {p for p, _ in args.agent}, {p for p, _ in args.operator}
+    rotate = frozenset(args.rotate)
     try:
+        if agents & operators:
+            raise ValueError("a principal cannot be an agent and an operator")
+        dirs = [os.path.realpath(d) for _, d in args.agent + args.operator]
+        if len(set(dirs)) != len(dirs):
+            raise ValueError("two principals share one credential directory")
         issued = provision(registry_path=args.registry, tenant_id=args.tenant_id, agents=args.agent,
-                           rotate=frozenset(args.rotate), owner=args.owner,
+                           rotate=rotate - operators, owner=args.owner,
                            signing_keys=signing_keys)
+        if args.operator:
+            operators_issued = provision(
+                registry_path=args.operator_registry, tenant_id=args.tenant_id, agents=args.operator,
+                rotate=rotate & operators, owner=args.operator_owner or args.owner,
+                signing_keys=signing_keys, section="operators")
     except (ValueError, OSError) as exc:
         print(f"FAILED: agent credential provisioning refused: {exc} (fail-closed)", file=sys.stderr)
         return 1
     for principal, credential_id in issued.items():
         print(f"provisioned {principal}: credential_id={credential_id} (key written to its own directory only)")
+    if args.operator:
+        for principal, credential_id in operators_issued.items():
+            print(f"provisioned {principal}: credential_id={credential_id} (key written to its own directory only)")
+        print(f"registry: {len(operators_issued)} operator(s) -> {args.operator_registry} (public keys only)")
     print(f"registry: {len(issued)} agent(s) -> {args.registry} ({'public keys' if signing_keys else 'hashes'} only)")
     return 0
 

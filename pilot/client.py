@@ -92,12 +92,23 @@ class MCCGatewayClient:
         self,
         base_url: str,
         *,
-        api_key: str,
+        api_key: Optional[str] = None,
         operator_key: Optional[str] = None,
+        request_signer: Any = None,
+        operator_signer: Any = None,
         timeout: float = 10.0,
         client: Optional[httpx.Client] = None,
     ) -> None:
+        """An agent has either ``api_key`` or ``request_signer``, an operator
+        either ``operator_key`` or ``operator_signer``
+        (:mod:`mcc_client.request_signing`)."""
+        if (api_key is None) == (request_signer is None):
+            raise ValueError("exactly one of api_key and request_signer is needed")
+        if operator_key and operator_signer:
+            raise ValueError("use either operator_key or operator_signer, not both")
         self.base_url = base_url.rstrip("/")
+        self.request_signer = request_signer
+        self.operator_signer = operator_signer
         self.api_key = api_key
         self.operator_key = operator_key
         self._owns_client = client is None
@@ -118,25 +129,31 @@ class MCCGatewayClient:
     # ---- low-level ----
 
     def _headers(self, *, operator: bool = False) -> Dict[str, str]:
-        headers = {"x-api-key": self.api_key}
-        if operator:
+        headers = {} if self.api_key is None else {"x-api-key": self.api_key}
+        if operator and self.operator_signer is None:
             if not self.operator_key:
                 raise MCCGatewayError(
                     "operator action requires an operator key; none configured (fail-closed)")
             headers["x-operator-key"] = self.operator_key
         return headers
 
+    def _send(self, method: str, path: str, *, operator: bool, **kwargs: Any) -> httpx.Response:
+        request = self._client.build_request(
+            method, f"{self.base_url}{path}", headers=self._headers(operator=operator), **kwargs)
+        for signer in (self.request_signer, self.operator_signer if operator else None):
+            if signer is not None:
+                signer.sign_httpx(request)
+        return self._client.send(request)
+
     def _post(self, path: str, json: Dict[str, Any], *, operator: bool = False) -> httpx.Response:
         try:
-            return self._client.post(
-                f"{self.base_url}{path}", json=json, headers=self._headers(operator=operator))
+            return self._send("POST", path, operator=operator, json=json)
         except httpx.HTTPError as exc:
             raise MCCGatewayError(f"gateway POST {path} failed: {exc}") from exc
 
     def _get(self, path: str, *, operator: bool = False, params: Optional[Dict[str, Any]] = None):
         try:
-            return self._client.get(
-                f"{self.base_url}{path}", headers=self._headers(operator=operator), params=params)
+            return self._send("GET", path, operator=operator, params=params)
         except httpx.HTTPError as exc:
             raise MCCGatewayError(f"gateway GET {path} failed: {exc}") from exc
 

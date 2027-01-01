@@ -17,6 +17,7 @@ COPY gateway /app/gateway
 COPY examples /app/examples
 COPY pilot_notify /app/pilot_notify
 COPY sdk /app/sdk
+COPY deploy/pilot/provision_credentials.py /app/provision_credentials.py
 COPY deploy/pilot/reference_agent_runner.py /app/reference_agent_runner.py
 COPY deploy/pilot/gateway_approval_operator.py /app/gateway_approval_operator.py
 # Independent authority-side policy for unattended ESCALATE auto-approval

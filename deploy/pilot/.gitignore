@@ -1,7 +1,9 @@
 # Pilot-local material — generated, never committed.
 secrets/
-# Per-agent raw credentials (agent side only; the gateway gets hashes).
+# Per-agent raw credentials (agent side only; the gateway gets public keys).
 agent-credentials/
+# The operator's signing keys (operator side only).
+operator-credentials/
 .env
 # Real credential config (only the .example is committed).
 credentials.json

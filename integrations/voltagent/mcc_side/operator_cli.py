@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Operator approval step for the ESCALATE pilot scenario (approve ONLY).
 
-Run by the OPERATOR -- inside the gateway container, which holds the operator
-key -- never inside an agent container. It reads the pending-approval state the
+Run by the OPERATOR in the operator's own container, which holds the operator's
+signing key (``MCC_OPERATOR_CREDENTIAL_FILE``) -- never inside an agent container,
+and never in the gateway, which only knows the public key. It reads the pending-approval state the
 escalating agent recorded, grants the approval (operator authority), and hands
 the granted single-use mandate back through the shared state directory
 (``approval.json``).
@@ -86,7 +87,7 @@ def approve_pending(client: httpx.Client, gateway: str, operator_key: str, state
 
     # The approve route needs ONLY the operator credential (no agent key).
     r = client.post(f"{gateway}/approvals/{request_id}/approve", json={},
-                    headers={"x-operator-key": operator_key})
+                    headers={"x-operator-key": operator_key} if operator_key else {})
     if r.status_code != 200:
         print(f"FAILED: approve returned HTTP {r.status_code}: {r.text[:200]}")
         return 1
@@ -109,9 +110,23 @@ def approve_pending(client: httpx.Client, gateway: str, operator_key: str, state
     return 0
 
 
+def _credential_file() -> str:
+    return os.environ.get("MCC_OPERATOR_CREDENTIAL_FILE", "").strip()
+
+
+def _client() -> httpx.Client:
+    """Signs every request with the operator's own key if there is one."""
+    if not _credential_file():
+        return httpx.Client(timeout=15.0)
+    from mcc_client.request_signing import OperatorRequestSigner
+    signer = OperatorRequestSigner.from_credential_file(
+        _credential_file(), audience=os.environ.get("MCC_AGENT_SIGNATURE_AUDIENCE", ""))
+    return signer.httpx_client(timeout=15.0)
+
+
 def _settings():
     gateway = os.environ.get("MCC_OPERATOR_GATEWAY_URL", "http://127.0.0.1:8001").rstrip("/")
-    operator_key = os.environ.get("MCC_GATEWAY_OPERATOR_API_KEY", "")
+    operator_key = "" if _credential_file() else os.environ.get("MCC_GATEWAY_OPERATOR_API_KEY", "")
     state_dir = Path(os.environ.get("MCC_PILOT_STATE_DIR", "/pilot-state"))
     return gateway, operator_key, state_dir
 
@@ -120,13 +135,14 @@ def watch(poll_interval: float) -> int:
     """Long-running operator sidecar (CI E2E harness): approve each NEW
     pending escalation once. Never executes anything."""
     gateway, operator_key, state_dir = _settings()
-    if not operator_key:
-        print("FAILED: no operator key configured (MCC_GATEWAY_OPERATOR_API_KEY); "
+    if not (operator_key or _credential_file()):
+        print("FAILED: no operator credential configured (MCC_OPERATOR_CREDENTIAL_FILE or "
+              "MCC_GATEWAY_OPERATOR_API_KEY); "
               "operator actions are disabled (fail-closed).")
         return 1
     print(f"operator sidecar (approve-only) watching {state_dir / ESCALATION_FILE}", flush=True)
     handled = set()
-    with httpx.Client(timeout=15.0) as client:
+    with _client() as client:
         while True:
             try:
                 state = json.loads((state_dir / ESCALATION_FILE).read_text(encoding="utf-8"))
@@ -148,11 +164,12 @@ def main(argv=None) -> int:
     if args.watch:
         return watch(args.poll_interval)
     gateway, operator_key, state_dir = _settings()
-    if not operator_key:
-        print("FAILED: no operator key configured (MCC_GATEWAY_OPERATOR_API_KEY); "
+    if not (operator_key or _credential_file()):
+        print("FAILED: no operator credential configured (MCC_OPERATOR_CREDENTIAL_FILE or "
+              "MCC_GATEWAY_OPERATOR_API_KEY); "
               "operator actions are disabled (fail-closed).")
         return 1
-    with httpx.Client(timeout=15.0) as client:
+    with _client() as client:
         return approve_pending(client, gateway, operator_key, state_dir)
 
 

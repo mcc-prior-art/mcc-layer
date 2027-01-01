@@ -27,6 +27,7 @@ ROOT = HERE.parents[1]
 SECRETS = HERE / "secrets"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "sdk" / "python" / "src"))
 
 from mcc_core import SigningKey, issue_vote  # noqa: E402
 
@@ -114,14 +115,17 @@ def main() -> int:
     api_key = os.environ.get("MCC_GATEWAY_API_KEY", "")
     if not api_key:
         sys.exit("set MCC_GATEWAY_API_KEY (the agent X-API-Key)")
-    client = MCCGatewayClient(url, api_key=api_key,
-                              operator_key=os.environ.get("MCC_GATEWAY_OPERATOR_API_KEY"))
-    # V05/F1: the pilot agent's OWN credential (provisioned by
-    # generate_pilot_config.py; the raw key never leaves the agent side).
-    from gateway.agent_provisioning import load_agent_credential
-    cred = load_agent_credential(os.environ.get(
+    client = MCCGatewayClient(url, api_key=api_key)
+    # V05/F1: the pilot agent's OWN key (provisioned by generate_pilot_config.py;
+    # it never leaves the agent side). Every request is signed with it.
+    from mcc_client.request_signing import RequestSigner
+
+    def load_signer(path: str) -> RequestSigner:
+        return RequestSigner.from_credential_file(
+            path, audience=os.environ.get("MCC_AGENT_SIGNATURE_AUDIENCE", "pilot-gateway"))
+    cred = load_signer(os.environ.get(
         "MCC_AGENT_CREDENTIAL_FILE", str(HERE / "agent-credentials" / "payments-bot" / "credential.json")))
-    agent = MCCGatewayClient(url, api_key=cred.api_key)
+    agent = MCCGatewayClient(url, request_signer=cred)
 
     print("== readiness ==")
     print(f"  ready={client.is_ready()}  health={client.health().get('status')}")
@@ -133,8 +137,8 @@ def main() -> int:
     for principal in ("agent/nobody", "agent/ops-bot"):
         path = cred_root / principal.split("/")[-1] / "credential.json"
         if path.is_file():
-            other = load_agent_credential(str(path))
-            agent_clients[other.principal_id] = MCCGatewayClient(url, api_key=other.api_key)
+            other = load_signer(str(path))
+            agent_clients[other.principal_id] = MCCGatewayClient(url, request_signer=other)
 
     print("\n== authority verdicts (/evaluate) ==")
     failures = run_evaluate_paths(client, agent_clients)

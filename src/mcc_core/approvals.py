@@ -744,10 +744,13 @@ class ApprovalService:
                 "review_digest": approval_review_digest(rec)}
 
     def _record(self, decision: str, request_id: str, **fields: Any) -> bool:
-        """Append one approval decision to the audit chain. True when recorded
+        """Append one approval decision to the audit chain, with the operator who
+        made it if their request was signed. True when recorded
         or when no audit chain is configured; False when it could not be."""
         if self.audit is None:
             return True
+        if fields.get("operator") is None:
+            fields.pop("operator", None)
         try:
             self.audit.append({"kind": "approval_decision", "decision": decision,
                                "approval_id": request_id, **fields})
@@ -755,7 +758,8 @@ class ApprovalService:
         except Exception:  # noqa: BLE001 - the caller decides how to fail closed
             return False
 
-    async def deny(self, request_id: str, *, now: Optional[int] = None) -> bool:
+    async def deny(self, request_id: str, *, now: Optional[int] = None,
+                   operator: Optional[str] = None) -> bool:
         try:
             now = await self._resolve_now(now)
         except TimeTrustError:
@@ -765,10 +769,11 @@ class ApprovalService:
         )
         if ok:
             # Removing authority is never blocked by an unavailable audit log.
-            self._record("DENIED", request_id)
+            self._record("DENIED", request_id, operator=operator)
         return ok
 
-    async def invalidate(self, request_id: str, *, now: Optional[int] = None) -> bool:
+    async def invalidate(self, request_id: str, *, now: Optional[int] = None,
+                         operator: Optional[str] = None) -> bool:
         try:
             now = await self._resolve_now(now)
         except TimeTrustError:
@@ -780,11 +785,12 @@ class ApprovalService:
             now=now,
         )
         if ok:
-            self._record("INVALIDATED", request_id)
+            self._record("INVALIDATED", request_id, operator=operator)
         return ok
 
     async def approve(self, request_id: str, *, now: Optional[int] = None,
-                      review_digest: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                      review_digest: Optional[str] = None,
+                      operator: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Approve a PENDING request and mint a scoped, single-use, signed
         approval mandate bound to the exact operation. Returns the mandate, or
         None if the request is not approvable (expired / already decided), OR
@@ -857,7 +863,7 @@ class ApprovalService:
             "payload_hash": rec.payload_hash, "review_digest": expected_digest,
             "review_acknowledged": review_digest is not None,
             "authority_policy": self.authority_policy is not None,
-            "expires_at": rec.expires_at,
+            "expires_at": rec.expires_at, "operator": operator,
         }
         # Audit before authority: if the grant cannot be recorded, it is not
         # made. Written before the transition, so a lost race leaves an
@@ -867,7 +873,7 @@ class ApprovalService:
         if not await self.registry.set_state(
             request_id, expect=[ApprovalState.PENDING], to=ApprovalState.APPROVED, now=now,
         ):
-            self._record("APPROVE_NOT_APPLIED", request_id)
+            self._record("APPROVE_NOT_APPLIED", request_id, operator=operator)
             return None
         return issue_mandate(
             self.approver_key, issuer=self.issuer, subject=rec.actor,

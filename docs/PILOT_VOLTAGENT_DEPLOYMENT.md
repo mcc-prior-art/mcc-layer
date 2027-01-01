@@ -95,6 +95,7 @@ it — only the governed executor (inside the gateway) can reach it.
 | `mcc-gateway`      | Policy, authority, decision tokens, approval, constraints, execution gate, governed executor, receipt verification, `EXECUTED`, audit chain | **Yes — sole authority.** |
 | `evaluator-quorum` | Independent N-of-M evaluator votes (holds evaluator keys) | Signs votes only; the gate still verifies. |
 | `external-service` | Controlled external pilot service; returns a receipt bound to the payload + correlation id | Executes the effect only when the governed executor calls it. |
+| `pilot-operator`   | Approves one pending escalation with a signed request, then exits (`make pilot-approve`) | **No.** Holds only the operator's signing key; it cannot execute. |
 | `redis`            | Fail-closed shared state (nonce / idempotency / velocity / approval / challenge) | — |
 
 ## Trust boundaries & network isolation
@@ -133,8 +134,7 @@ cp .env.pilot.example .env.pilot
 
 | Variable | Purpose |
 |----------|---------|
-| `MCC_GATEWAY_API_KEY` | Agent key (propose / evaluate / governed execute). |
-| `MCC_GATEWAY_OPERATOR_API_KEY` | Operator key (approve/deny). Held only by the operator context; empty disables operator actions (fail-closed). |
+| `MCC_GATEWAY_API_KEY` | The tenant's shared service key (read-only routes). Agents and the operator sign with keys that `agent-credentials-init` generates; none of them is in this file. |
 | `MCC_VOLTAGENT_MODEL_PROVIDER` / `MCC_VOLTAGENT_MODEL` | Model provider; `deterministic` (default, offline) or an explicit opt-in provider (e.g. `openai` + `OPENAI_API_KEY`). |
 | `MCC_VOLTAGENT_ACTOR` / `MCC_VOLTAGENT_RESOURCE` | Trusted proposal identity (not model-chosen). |
 | `MCC_GATEWAY_URL` / `MCC_QUORUM_URL` / `MCC_REDIS_URL` / `MCC_UPSTREAM_BASE` | Endpoints. |
@@ -206,8 +206,9 @@ Or run the whole sequence: `make pilot-demo`.
    returns `ESCALATE`; **nothing executes**. The pending state (request id,
    correlation id, actor, resource, original payload) is recorded to the
    `pilot-state` volume.
-2. `make pilot-approve` — the **operator** (running in the gateway container, which
-   holds the operator key — never an agent) **only approves**: it grants a
+2. `make pilot-approve` — the **operator** (a container of its own, started for this
+   one step; only it has the operator's signing key, and the audit chain records
+   who approved) **only approves**: it grants a
    single-use approval mandate and hands it back on the `pilot-state` volume. It
    holds and presents **no agent credential**. Then, in the same make target,
    **agent/unknown executes its own approved operation** from its own container

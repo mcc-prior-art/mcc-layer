@@ -238,6 +238,14 @@ class AgentCredentialRegistry:
     def has_credential(self, credential_id: str) -> bool:
         return any(e.credential_id == credential_id for e in self._entries())
 
+    def overlaps(self, other: "AgentCredentialRegistry") -> bool:
+        """Whether both name the same credential id, principal or signing key."""
+        def names(registry):
+            return {("id", e.credential_id) for e in registry._entries()} \
+                | {("principal", e.principal_id) for e in registry._entries()} \
+                | {("key", key.public_bytes_raw()) for _, key in registry._signers.values()}
+        return bool(names(self) & names(other))
+
     def active_bearer_credentials(self) -> list:
         return sorted(e.credential_id for e in self._by_hash.values() if e.active)
 
