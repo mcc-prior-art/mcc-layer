@@ -242,6 +242,10 @@ class ChallengeResponse(BaseModel):
     resource: Optional[str] = None
     payload_hash: str
     policy_hash: Optional[str] = None
+    # The tenant and principal the challenge was issued to. Each evaluator vote
+    # must carry this tenant_id; evidence for another tenant is refused.
+    tenant_id: Optional[str] = None
+    principal_id: Optional[str] = None
     issued_at: int
     expires_at: int
 
@@ -622,13 +626,20 @@ class GovernancePipeline:
             gate=self.gate, idempotency=registries.idempotency,
             velocity=registries.velocity, audit=audit, profiles=ProfileRegistry(),
             consensus_verifier=self.verifier, require_consensus=True,
-            challenges=self.challenges, require_challenge=True)
+            challenges=self.challenges, require_challenge=True,
+            # Votes and the challenge are re-checked against the token's tenant.
+            bind_consensus_tenant=True)
 
     async def issue_challenge(self, *, actor: str, action: str, resource: Optional[str],
-                              args: Dict[str, Any]):
+                              args: Dict[str, Any], tenant_id: str):
+        # Issued to (tenant, principal): the coordinator consumes it only for a
+        # token of that tenant, and votes must carry the same tenant_id. Two
+        # deployments for different tenants on one Redis and evaluator pool
+        # cannot use each other's evidence.
         rec = await self.challenges.issue(
             action=action, actor=actor, resource=resource,
-            payload_hash=hash_payload(args), policy_hash=self.policy_hash)
+            payload_hash=hash_payload(args), policy_hash=self.policy_hash,
+            tenant_id=tenant_id, principal_id=actor)
         CHALLENGE.labels(result="issued").inc()
         return rec
 
@@ -666,7 +677,8 @@ class GovernancePipeline:
             CHALLENGE.labels(result="not_open").inc()
             return False, None, f"challenge not open (state {rec.state}); fail-closed", None
         if (rec.action != action or rec.actor != actor or rec.resource != resource
-                or rec.payload_hash != hash_payload(args) or rec.policy_hash != self.policy_hash):
+                or rec.payload_hash != hash_payload(args) or rec.policy_hash != self.policy_hash
+                or not tenant_id or rec.tenant_id != tenant_id):
             CHALLENGE.labels(result="mismatch").inc()
             return False, None, "challenge binding mismatch; fail-closed", None
 
@@ -1066,7 +1078,7 @@ class MCC:
             )
         rec = await self.governance.issue_challenge(
             actor=actor or f"agent/{req.session_id}", action=req.intent,
-            resource=req.resource, args=req.args,
+            resource=req.resource, args=req.args, tenant_id=tenant,
         )
         view = rec.public_view()
         logger.info("challenge issued | id=%s | intent=%s", view["challenge_id"], req.intent)

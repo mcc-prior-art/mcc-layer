@@ -312,6 +312,9 @@ class EgressRuntime:
             authority_policy=authority_policy,
             tenant_id=settings.tenant_id,
             decision_audit_details=_decision_audit_details,
+            # Consensus evidence is bound to this proxy's tenant: votes must
+            # carry tenant_id, challenges are issued to (tenant, actor).
+            bind_tenant=True,
             approval_max_ttl_seconds=approval_max_ttl_from_env(env),
             approval_request_limit=approval_request_limit_from_env(env),
             approval_require_review=approval_require_review_from_env(

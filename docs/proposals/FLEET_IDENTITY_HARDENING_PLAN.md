@@ -32,7 +32,8 @@
 > strict mode). Tenant and principal are resolved from the credential;
 > stored operations and approvals are bound to the principal. **Not done in
 > F1b:** the egress proxy's and `main.py`'s embedded coordinators are still
-> tenant-unscoped (they serve one tenant per deployment); the interceptor
+> tenant-unscoped (they serve one tenant per deployment) -- *closed
+> 2027-01-01: both are tenant-bound, see `docs/MULTI_CONTEXT_CONSENSUS.md`*; the interceptor
 > forwards a bearer credential (no mTLS / workload attestation, F4).
 > F2–F7 are not implemented. The fleet objective stays **OPEN**.
 

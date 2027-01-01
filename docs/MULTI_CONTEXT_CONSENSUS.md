@@ -52,9 +52,20 @@ agent A cannot be used by agent B, and votes signed for another tenant (or
 none) are not counted. An evaluator should take `tenant_id` and the principal
 from the gateway-issued challenge (`tenant_id`, `principal_id`), never from a
 caller's claim; the VoltAgent quorum authenticates the requesting agent
-itself and votes only for it. Unscoped embedders that call
-`ConsensusVerifier.verify` without `tenant_id` (egress proxy runtime,
-`main.py`) keep the previous binding.
+itself and votes only for it.
+
+**Egress proxy and `main.py` (2027-01-01).** Their embedded coordinators are
+tenant-bound too. A challenge is issued to the caller's tenant and principal
+and returned with `tenant_id` (the egress `CONSENSUS_REQUIRED` response,
+`main.py` `POST /evaluate/challenge`); each vote must carry that `tenant_id`.
+Before this, two deployments for different tenants sharing one Redis and one
+evaluator pool accepted each other's evidence for a principal id present in
+both (reproduced on `4cd7bdb`: egress EXECUTED, `main.py` issued a token).
+Both services refuse a challenge issued to another tenant or principal before
+they sign a token, so a refused attempt does not claim the other tenant's
+nonce; the coordinator re-checks votes and challenge against the token's
+signed tenant (`tests/test_runtime_tenant_bound_consensus.py`). Vote producers
+that omit `tenant_id` are refused: add `tenant_id` from the challenge.
 
 ## Policy & verdict
 

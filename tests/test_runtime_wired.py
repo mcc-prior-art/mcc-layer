@@ -66,7 +66,8 @@ def _votes(evals, ch, *, verdicts=None, payload=None, actor=None, resource=None,
         actor=actor or ch.actor, not_before=0, not_after=FUTURE,
         resource=resource if resource is not None else ch.resource,
         policy_hash=policy_hash if policy_hash is not None else ch.policy_hash,
-        nonce=nonce if nonce is not None else ch.nonce) for i in range(n)]
+        nonce=nonce if nonce is not None else ch.nonce, tenant_id=ch.tenant_id)
+        for i in range(n)]
 
 
 def _decide(mcc, ch, votes, *, amount=100, resource="res-1", sid="s1", idem=None):

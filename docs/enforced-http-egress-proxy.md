@@ -98,6 +98,14 @@ request and returns a sanitized response.
 Authority (or consensus) refuses. No token reaches the executor; **zero upstream
 calls**; a structured `DENY` (HTTP 403) is returned with the runtime's reason.
 
+### Consensus evidence is bound to the proxy's tenant
+A `CONSENSUS_REQUIRED` answer carries `challenge_id`, `nonce` and `tenant_id`
+(the proxy's `MCC_EGRESS_TENANT_ID`). The challenge is issued to that tenant and
+the calling principal; each vote must be signed with the same `tenant_id`.
+Votes without it, or for another tenant, and a challenge issued to another
+tenant or principal are refused, with zero upstream calls (see
+`docs/MULTI_CONTEXT_CONSENSUS.md`).
+
 ### ESCALATE
 No mandate. The proxy opens an approval bound to the exact operation (state lives
 in the runtime's `ApprovalService`, not the proxy) and returns the

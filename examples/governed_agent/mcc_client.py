@@ -149,7 +149,14 @@ class GovernedMCCClient:
         # the coordinator: ``(proposed, reason) -> dict``. They are written to
         # an append-only chain, so they must not carry raw request values.
         decision_audit_details: Optional[Callable[[ProposedAction, str], Dict[str, Any]]] = None,
+        # Bind consensus evidence to ``tenant_id``: challenges are issued to
+        # (tenant, actor) and votes must carry this tenant_id, so evidence made
+        # for another tenant -- e.g. another deployment on the same Redis and
+        # evaluator pool -- is refused. The egress proxy sets it; False keeps
+        # the demo's tenant-unscoped votes.
+        bind_tenant: bool = False,
     ) -> None:
+        self.bind_tenant = bind_tenant
         self._decision_audit_details = decision_audit_details
         self.executor = executor
         self.authority = authority or default_demo_authority()
@@ -211,7 +218,20 @@ class GovernedMCCClient:
             velocity_limits_for=lambda action: self._velocity_limits,
             approvals=self.approvals,
             consensus_verifier=consensus_verifier, require_consensus=consensus_required,
-            challenges=self.challenges, require_challenge=consensus_required)
+            challenges=self.challenges, require_challenge=consensus_required,
+            bind_consensus_tenant=bind_tenant)
+
+    def _foreign_challenge(self, challenge: Any, proposed: ProposedAction) -> Optional[str]:
+        """Why ``challenge`` cannot be used for ``proposed`` here, or None.
+        Tenant-bound clients refuse a challenge issued to another tenant or
+        principal BEFORE signing a token: the gate would otherwise claim its
+        nonce in a shared registry and spend the other tenant's challenge."""
+        if not self.bind_tenant or challenge is None:
+            return None
+        from mcc_core.challenge import challenge_identity_error
+        err = challenge_identity_error(challenge, tenant_id=self.tenant_id, actor=proposed.actor,
+                                       principal_id=proposed.actor)
+        return None if err is None else f"challenge not issued to this tenant/principal ({err}); fail-closed"
 
     # ---- helpers ----
 
@@ -273,9 +293,11 @@ class GovernedMCCClient:
         if self.challenges is None:
             raise RuntimeError("challenge service not configured (consensus_required=False)")
         body = proposed.payload if payload is None else payload
+        scope = ({"tenant_id": self.tenant_id, "principal_id": proposed.actor}
+                 if self.bind_tenant else {})
         return await self.challenges.issue(
             action=proposed.action, actor=proposed.actor, resource=proposed.resource,
-            payload_hash=hash_payload(body), policy_hash=self.policy_hash)
+            payload_hash=hash_payload(body), policy_hash=self.policy_hash, **scope)
 
     # ---- the public submit path ----
 
@@ -336,6 +358,9 @@ class GovernedMCCClient:
                         proposed_payload=dict(proposed.payload), action=proposed.action,
                         authorized_payload=dict(forward), applied_changes=list(decision.applied_changes or []),
                         correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id))
+                foreign = self._foreign_challenge(challenge, proposed)
+                if foreign:
+                    return self._blocked("DENY", proposed, "consensus " + foreign)
                 token = self._issue_token(proposed, verdict, forward, decision.constraints,
                                           nonce=challenge.nonce, challenge_id=challenge.challenge_id)
                 result = await self._enforce(token, proposed.action, forward, proposed,
@@ -391,6 +416,9 @@ class GovernedMCCClient:
                         proposed_payload=dict(proposed.payload), action=proposed.action,
                         correlation_id=proposed.correlation_id,
                         transaction_id=proposed.transaction_id, approval_request_id=approval_id))
+                foreign = self._foreign_challenge(challenge, proposed)
+                if foreign:
+                    return self._blocked("ESCALATE", proposed, "consensus " + foreign)
                 token = self._issue_token(
                     proposed, Verdict.ALLOW, forward, {}, approval_id=approval_id,
                     nonce=challenge.nonce, challenge_id=challenge.challenge_id)
@@ -467,6 +495,9 @@ class GovernedMCCClient:
                     "DENY", proposed,
                     "constrained body would be rewritten again; not the authorized constrained body; fail-closed")
 
+            foreign = self._foreign_challenge(challenge, proposed)
+            if foreign:
+                return self._blocked("DENY", proposed, "consensus " + foreign)
             token = self._issue_token(
                 proposed, Verdict.CONSTRAIN, forward, decision.constraints,
                 nonce=challenge.nonce, challenge_id=challenge.challenge_id)
