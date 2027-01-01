@@ -279,9 +279,21 @@ Pilot Execution API and VoltAgent evaluator quorum that uses the same Redis name
 - `credential_id` must be unique across services sharing a namespace; revoking an
   id revokes it on all of them.
 
-**Not covered:** a request authenticated before the revocation may still finish,
-and an approval or mandate stays valid for the agent's other credentials (revoke
-the mandate as well if needed). A replicated Redis can answer from before the
+**Re-checked at dispatch (2027-01-01).** On the gateway (mandate, approval and
+consensus routes) and the egress proxy, the decision token names the agent's
+`credential_id` (signed claim), and the coordinator asks the same list again
+immediately before it commits dispatch ownership. A credential revoked while
+its request is already being processed is refused there: `BLOCKED`
+(`AGENT_CREDENTIAL_REVOKED`, or `AGENT_REVOCATION_UNAVAILABLE` when the list
+cannot be read), reservations released, nothing sent. Before this, such a
+request still dispatched (reproduced on `4cd7bdb`;
+`tests/test_credential_recheck_at_dispatch.py`). `main.py` dispatches nothing
+itself, so it has no such check; a token it released is checked where it is
+executed.
+
+**Not covered:** a request past dispatch ownership is not cancelled; it
+completes or goes UNKNOWN and is reconciled. An approval or mandate stays valid
+for the agent's other credentials (revoke the mandate as well if needed). A replicated Redis can answer from before the
 revocation until the replica catches up.
 
 ## Migration

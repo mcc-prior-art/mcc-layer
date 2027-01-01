@@ -50,7 +50,10 @@
 > there is no `T_cache`: each agent request asks the shared list. Tested under
 > traffic on two gateways and an egress proxy with a real Redis. **Open from
 > section 3.B:** the signed registry bundle with rollback protection, and the
-> re-check of the credential at dispatch.
+> re-check of the credential at dispatch. *The dispatch re-check is implemented
+> (2027-01-01) on the gateway and the egress proxy: the token carries
+> `credential_id`, the coordinator asks the list immediately before dispatch
+> ownership. The signed registry bundle stays open.*
 
 > **Status update (F3, VoltAgent):** the VoltAgent client, its evaluator quorum
 > and the three VoltAgent composes use signed requests. The quorum receives the

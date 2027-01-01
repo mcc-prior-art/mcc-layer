@@ -355,7 +355,19 @@ def _mount_identity(app, service, api_key, tenant_id, agent_credentials):
             "the mount's shared tenant key is also registered as a per-agent credential; "
             "give each agent its own key")
     install_agent_auth(app, registry)
+    _bind_credential_revocations(service, app)
     return registry, _identity_dep(api_key, tenant_id, registry, mode)
+
+
+def _bind_credential_revocations(service, app) -> None:
+    """F2: the coordinator re-checks a token's agent credential against the
+    SAME revocation list the auth middleware asks (one object, so an
+    in-memory revocation is seen by both)."""
+    revocations = getattr(app.state, "mcc_agent_revocations", None)
+    coordinator = getattr(service, "coordinator", None)
+    if revocations is not None and coordinator is not None \
+            and getattr(coordinator, "credential_revocations", None) is None:
+        coordinator.credential_revocations = revocations
 
 
 def mount_mandate_routes(app: FastAPI, service: GovernanceService, *, api_key: str,
