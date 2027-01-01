@@ -71,6 +71,7 @@ from mcc_core import (
     redis_client_from_env,
 )
 from mcc_core import redis_keys
+from mcc_core.audit_integrity import integrity_refusal, required_integrity_monitor
 from mcc_core.deployment_mode import (
     is_enforcement_mode,
     refuse_development_settings,
@@ -602,7 +603,8 @@ class GovernancePipeline:
 
     def __init__(self, *, signing_key: SigningKey, engine: DecisionEngine, audit: AuditLog,
                  trusted_evaluators: Dict[str, Any], threshold: int, audience: str,
-                 challenge_ttl: int, registries: GovernanceRegistries) -> None:
+                 challenge_ttl: int, registries: GovernanceRegistries,
+                 integrity_monitor: Optional[Any] = None) -> None:
         self.engine = engine
         self.policy_hash = engine.policy_hash
         self.threshold = threshold
@@ -622,7 +624,8 @@ class GovernancePipeline:
             gate=self.gate, idempotency=registries.idempotency,
             velocity=registries.velocity, audit=audit, profiles=ProfileRegistry(),
             consensus_verifier=self.verifier, require_consensus=True,
-            challenges=self.challenges, require_challenge=True)
+            challenges=self.challenges, require_challenge=True,
+            integrity_monitor=integrity_monitor)
 
     async def issue_challenge(self, *, actor: str, action: str, resource: Optional[str],
                               args: Dict[str, Any]):
@@ -743,6 +746,11 @@ class MCC:
             )
 
         self.audit = AuditLog(settings.audit_log_path)
+        # Audit-chain integrity: verified before startup completes and then
+        # periodically (startup hook below). Mandatory in enforcement mode,
+        # opt-in elsewhere (MCC_REQUIRE_AUDIT_INTEGRITY).
+        self.integrity_monitor = required_integrity_monitor(
+            os.environ, self.audit, service="main.py", log_name="main")
 
         # No trusted policy bundle -> no decision engine -> no tokens (fail-closed).
         self.engine: Optional[DecisionEngine] = None
@@ -784,7 +792,7 @@ class MCC:
                 signing_key=self.signing_key, engine=self.engine, audit=self.audit,
                 trusted_evaluators=trusted, threshold=settings.consensus_threshold,
                 audience=settings.token_audience, challenge_ttl=settings.challenge_ttl_seconds,
-                registries=registries,
+                registries=registries, integrity_monitor=self.integrity_monitor,
             )
             logger.info(
                 "governance ACTIVE | evaluators=%d | threshold=%d | backend=%s | replay_scope=%s",
@@ -877,6 +885,15 @@ class MCC:
                        actor: Optional[str] = None) -> EvaluateResponse:
         trace_id = self._trace(req.session_id)
         actor = actor or f"agent/{req.session_id}"
+        # Audit-chain integrity first: while the chain is not verified HEALTHY
+        # no decision token is issued -- not even a cached one. Nothing is
+        # cached or written to the chain in doubt.
+        integrity_reason = await integrity_refusal(self.integrity_monitor)
+        if integrity_reason is not None:
+            DECISIONS.labels(decision=Decision.DENY.value).inc()
+            return EvaluateResponse(
+                decision=Decision.DENY, trace_id=trace_id, reason=integrity_reason,
+                constraints={}, policy_engine="audit-integrity", policy_ref="fail-closed")
         # F1b: the response cache is per (tenant, PRINCIPAL, key) -- a cached
         # decision token is never served to another principal. A tuple, not a
         # joined string: ids and keys may themselves contain the separator.
@@ -1098,6 +1115,18 @@ app.add_middleware(
 install_agent_auth(app, AGENT_CREDENTIALS)
 
 
+@app.on_event("startup")
+async def _start_audit_integrity_monitor() -> None:
+    if mcc.integrity_monitor is not None:
+        mcc.integrity_monitor.start_periodic_verification()
+
+
+@app.on_event("shutdown")
+async def _stop_audit_integrity_monitor() -> None:
+    if mcc.integrity_monitor is not None:
+        await mcc.integrity_monitor.stop_periodic_verification()
+
+
 # ---------- API ----------
 #
 # Authority is carried by the Ed25519-signed decision token inside the
@@ -1135,9 +1164,14 @@ async def health():
         except Exception:
             opa_status = "unreachable"
 
+    integrity = "not required"
+    if mcc.integrity_monitor is not None:
+        state = await mcc.integrity_monitor.current_state()
+        integrity = str(getattr(state, "value", state))
     return {
         "status": "ok",
         "version": RUNTIME_VERSION,
+        "audit_integrity": integrity,
         "policy_engine": "opa" if settings.use_opa else "local-fallback",
         "opa_status": opa_status,
         "fail_closed": True,

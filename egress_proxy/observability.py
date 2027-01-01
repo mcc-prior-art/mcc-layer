@@ -153,6 +153,9 @@ def classify_reason(reason: Optional[str]) -> ErrorCode:
                  ErrorCode.BODY_NOT_ALLOWED):
         if r.startswith(code.value.lower()):
             return code
+    # The audit chain is not verified HEALTHY: nothing is issued or sent.
+    if r.startswith("audit_integrity_not_healthy"):
+        return ErrorCode.DEPENDENCY_UNAVAILABLE
     if "replay" in r or "nonce" in r or "already consumed" in r:
         return ErrorCode.NONCE_REPLAY
     if "idempot" in r:

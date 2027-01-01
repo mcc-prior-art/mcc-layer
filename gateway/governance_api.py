@@ -795,50 +795,9 @@ def build_governance_service(
     # ``integrity_monitor.start_periodic_verification()``).
     #
     # In enforcement mode it is always on (audit_integrity_required).
-    require_audit_integrity = audit_integrity_required(env)
-    integrity_monitor = None
-    if require_audit_integrity:
-        integrity_monitor = _build_audit_integrity_monitor(env, audit, time_source)
-        if integrity_monitor is None:
-            raise RuntimeError(
-                "MCC_REQUIRE_AUDIT_INTEGRITY is set but the audit-integrity monitor "
-                "could not be built (check MCC_AUDIT_INTEGRITY_BACKEND / MCC_REDIS_URL); "
-                "refusing fail-open startup"
-            )
-        import asyncio
-
-        async def _run_startup_check_and_release_connections():
-            # Hardening-round Finding 2: this whole block runs before any
-            # ASGI event loop exists (build_governance_service() itself is
-            # synchronous), so this is the FIRST use of a Redis-backed
-            # registry's async client, and it happens inside a throwaway
-            # loop that asyncio.run() tears down the instant this
-            # coroutine returns. redis.asyncio connections are bound to
-            # whichever loop is running when first used; reusing them from
-            # a LATER, different loop (gateway/app.py's own startup hook
-            # running start_periodic_verification(), and every live
-            # request's current_state() call -- all on the real uvicorn
-            # loop) raises/hangs. Disconnecting here, still inside THIS
-            # SAME throwaway loop before it is torn down, makes the
-            # registry lazily establish brand-new connections, bound to
-            # whichever loop next uses it, the next time it is touched.
-            # See tests/test_audit_integrity_redis_event_loop.py (real
-            # Redis, not a mock) and
-            # AuditIntegrityMonitor.reset_connections_for_new_event_loop's
-            # own docstring.
-            state = await integrity_monitor.run_startup_verification()
-            await integrity_monitor.reset_connections_for_new_event_loop()
-            return state
-
-        startup_state = asyncio.run(_run_startup_check_and_release_connections())
-        if str(getattr(startup_state, "value", startup_state)) != "HEALTHY":
-            raise RuntimeError(
-                "audit integrity is required (MCC_REQUIRE_AUDIT_INTEGRITY, or "
-                "MCC_DEPLOYMENT_MODE=enforcement) but the startup audit-chain "
-                f"integrity verification did not report HEALTHY (got {startup_state!s}); "
-                "refusing fail-open startup. For the FIRST start with a new, empty audit "
-                "log set MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=1 once and then remove it"
-            )
+    from mcc_core.audit_integrity import required_integrity_monitor
+    integrity_monitor = required_integrity_monitor(
+        env, audit, service="gateway", time_source=time_source)
 
     coordinator = EnforcementCoordinator(
         gate=gate, idempotency=idempotency_registry_from_env(env),
@@ -916,17 +875,10 @@ def _mandate_tenant_mode_from_env(env) -> str:
 
 
 def audit_integrity_required(env) -> bool:
-    """Whether the audit-integrity control is mandatory: when asked for, and
-    always in an enforcement deployment, where switching it off is refused."""
-    from mcc_core.deployment_mode import is_enforcement_mode, refuse_development_settings
-
-    if not is_enforcement_mode(env):
-        return _env_flag(env, "MCC_REQUIRE_AUDIT_INTEGRITY")
-    if env.get("MCC_REQUIRE_AUDIT_INTEGRITY", "").strip() and not _env_flag(
-            env, "MCC_REQUIRE_AUDIT_INTEGRITY"):
-        refuse_development_settings(
-            ["MCC_REQUIRE_AUDIT_INTEGRITY is off (the audit chain would not be verified)"])
-    return True
+    """Whether the audit-integrity control is mandatory (see
+    ``mcc_core.audit_integrity.audit_integrity_required``)."""
+    from mcc_core.audit_integrity import audit_integrity_required as _required
+    return _required(env)
 
 
 def _env_flag(env, name: str) -> bool:
@@ -1020,50 +972,11 @@ def _build_pre_execution_control(env, nonce_registry, time_source=None):
 
 
 def _build_audit_integrity_monitor(env, audit, time_source=None):
-    """Build the optional P2-A3 ``AuditIntegrityMonitor``. Always attempted
-    (mirrors ``_build_consensus_verifier``'s "always attempt, let the
-    caller decide whether absence refuses startup" convention) -- selecting
-    ``MCC_AUDIT_INTEGRITY_BACKEND=redis`` without a usable ``MCC_REDIS_URL``
-    propagates as ``None`` here (never a silent downgrade to in-memory);
-    ``build_governance_service`` below is what turns that into a fail-closed
-    startup refusal when ``MCC_REQUIRE_AUDIT_INTEGRITY`` is set.
-    """
-    from mcc_core.audit_integrity import (
-        DEFAULT_FRESHNESS_GRACE_SECONDS,
-        DEFAULT_PERIODIC_INTERVAL_SECONDS,
-        AuditIntegrityMonitor,
-        IntegrityConfigError,
-        integrity_state_registry_from_env,
-    )
-
-    try:
-        registry = integrity_state_registry_from_env(env)
-    except IntegrityConfigError:
-        return None
-
-    def _f(key: str, default: float) -> float:
-        raw = env.get(key, "").strip()
-        if not raw:
-            return default
-        try:
-            return float(raw)
-        except ValueError as exc:
-            raise RuntimeError(f"{key}={raw!r} is not a valid number") from exc
-
-    allow_empty_bootstrap = _env_flag(env, "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP")
-    freshness_grace_seconds = _f(
-        "MCC_AUDIT_INTEGRITY_FRESHNESS_GRACE_SECONDS", DEFAULT_FRESHNESS_GRACE_SECONDS
-    )
-    periodic_interval_seconds = _f(
-        "MCC_AUDIT_INTEGRITY_INTERVAL_SECONDS", DEFAULT_PERIODIC_INTERVAL_SECONDS
-    )
-    return AuditIntegrityMonitor(
-        audit, registry,
-        allow_empty_bootstrap=allow_empty_bootstrap,
-        freshness_grace_seconds=freshness_grace_seconds,
-        periodic_interval_seconds=periodic_interval_seconds,
-        time_source=time_source,
-    )
+    """The P2-A3 ``AuditIntegrityMonitor`` from the environment, or None when
+    the configured backend is unusable (see
+    ``mcc_core.audit_integrity.integrity_monitor_from_env``)."""
+    from mcc_core.audit_integrity import integrity_monitor_from_env
+    return integrity_monitor_from_env(env, audit, time_source)
 
 
 def _build_consensus_verifier(env):

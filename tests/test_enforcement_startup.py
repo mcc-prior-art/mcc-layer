@@ -118,14 +118,17 @@ def _gateway_env(pem, **over):
 
 def _main_env(pem, **over):
     return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_API_KEY": AGENT_KEY,
-            "MCC_SIGNING_KEY_PATH": pem, "MCC_POLICY_EXPECTED_HASH": POLICY_FILE_HASH, **over}
+            "MCC_SIGNING_KEY_PATH": pem, "MCC_POLICY_EXPECTED_HASH": POLICY_FILE_HASH,
+            # First start of a new deployment: its audit log is still empty.
+            "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP": "1", **over}
 
 
 def _egress_env(pem, **over):
     return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_EGRESS_API_KEY": AGENT_KEY,
             "MCC_EGRESS_OPERATOR_API_KEY": OPERATOR_KEY, "MCC_EGRESS_SIGNING_KEY_PATH": pem,
             "MCC_EGRESS_ALLOWED_PATHS": "/charge", "MCC_EGRESS_ALLOWED_BODY_FIELDS": "amount",
-            **over}
+            # First start of a new deployment: its audit log is still empty.
+            "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP": "1", **over}
 
 
 @pytest.mark.parametrize("name", ["MCC_EGRESS_ALLOWED_PATHS", "MCC_EGRESS_ALLOWED_BODY_FIELDS"])
@@ -239,6 +242,56 @@ def test_enforcement_refuses_a_missing_audit_log_unless_bootstrap_is_explicit(pe
     r = _start("gateway.app", tmp_path,
                **_gateway_env(pem, MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=""))
     assert r.returncode != 0 and "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP" in r.stderr
+
+
+# ---- main.py and the egress proxy: the same control (they used to lack it) ----
+
+_RUNTIME_LOGS = {"main": "main.jsonl", "egress_proxy.app": "egress.jsonl"}
+_RUNTIME_ENVS = {"main": _main_env, "egress_proxy.app": _egress_env}
+
+
+def _runtime_log(tmp_path, module) -> Path:
+    from mcc_core.audit import AuditLog
+    log = AuditLog(str(tmp_path / _RUNTIME_LOGS[module]))
+    for i in range(3):
+        log.append({"i": i})
+    return Path(log.path)
+
+
+@pytest.mark.parametrize("module", ["main", "egress_proxy.app"])
+def test_runtime_starts_on_an_intact_audit_log_without_the_bootstrap_flag(module, pem, tmp_path):
+    _runtime_log(tmp_path, module)
+    r = _start(module, tmp_path,
+               **_RUNTIME_ENVS[module](pem, MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=""))
+    assert "STARTED" in r.stdout, r.stderr[-2000:]
+
+
+@pytest.mark.parametrize("module", ["main", "egress_proxy.app"])
+def test_runtime_refuses_a_rewritten_audit_record(module, pem, tmp_path):
+    """Before: a same-length rewrite in the middle of the chain left the head
+    intact, and both services kept issuing / executing on top of it."""
+    path = _runtime_log(tmp_path, module)
+    lines = path.read_text().splitlines(keepends=True)
+    lines[1] = lines[1].replace('"i": 1', '"i": 7')          # same length
+    path.write_text("".join(lines))
+    for bootstrap in ("", "1"):
+        r = _start(module, tmp_path,
+                   **_RUNTIME_ENVS[module](pem, MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=bootstrap))
+        assert r.returncode != 0 and "STARTED" not in r.stdout
+        assert "did not report HEALTHY" in r.stderr
+
+
+@pytest.mark.parametrize("module", ["main", "egress_proxy.app"])
+def test_runtime_refuses_a_missing_audit_log_unless_bootstrap_is_explicit(module, pem, tmp_path):
+    r = _start(module, tmp_path,
+               **_RUNTIME_ENVS[module](pem, MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=""))
+    assert r.returncode != 0 and "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP" in r.stderr
+
+
+@pytest.mark.parametrize("module", ["main", "egress_proxy.app"])
+def test_runtime_cannot_switch_audit_integrity_off_in_enforcement(module, pem, tmp_path):
+    r = _start(module, tmp_path, **_RUNTIME_ENVS[module](pem, MCC_REQUIRE_AUDIT_INTEGRITY="0"))
+    assert r.returncode != 0 and "MCC_REQUIRE_AUDIT_INTEGRITY is off" in r.stderr
 
 
 def test_reference_mode_keeps_audit_integrity_optional(tmp_path):
