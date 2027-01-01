@@ -67,7 +67,7 @@ import asyncio
 import math
 import time
 from abc import ABC, abstractmethod
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 DEFAULT_MAX_SKEW_SECONDS = 5.0
 DEFAULT_MAX_ROUND_TRIP_SECONDS = 2.0
@@ -148,14 +148,27 @@ class RedisTimeSource(TrustedTimeSource):
 
     def __init__(
         self,
-        redis_client: Any,
+        redis_client: Any = None,
         *,
+        client_factory: Optional[Callable[[], Any]] = None,
         max_skew_seconds: float = DEFAULT_MAX_SKEW_SECONDS,
         max_round_trip_seconds: float = DEFAULT_MAX_ROUND_TRIP_SECONDS,
         rollback_tolerance_seconds: float = DEFAULT_ROLLBACK_TOLERANCE_SECONDS,
         op_timeout_seconds: float = DEFAULT_OP_TIMEOUT_SECONDS,
     ) -> None:
+        # ``client_factory`` (what ``trusted_time_source_from_env`` passes):
+        # one async client per event loop. redis-py's asyncio client cannot
+        # be used from a loop other than the one it first connected in, and
+        # services sample the clock once in a throwaway startup loop (the
+        # audit-integrity startup pass) before the server loop exists. With a
+        # single shared client every later sample failed with "Event loop is
+        # closed" -> CLOCK_UNTRUSTED -> every time-checked operation refused.
+        # A fixed ``redis_client`` keeps the old single-loop behaviour.
+        if (redis_client is None) == (client_factory is None):
+            raise ValueError("RedisTimeSource needs exactly one of redis_client or client_factory")
         self._redis = redis_client
+        self._client_factory = client_factory
+        self._client_loop: Any = None
         # Validated here, not just at the env-parsing boundary, so every
         # construction path (direct, test, or env-driven) is protected: a
         # NaN or infinite threshold would make `skew > max_skew` always
@@ -172,6 +185,17 @@ class RedisTimeSource(TrustedTimeSource):
         )
         self._op_timeout = _validate_positive_finite(op_timeout_seconds, "op_timeout_seconds")
         self._last_seen: Optional[int] = None
+
+    def _client(self) -> Any:
+        if self._client_factory is None:
+            return self._redis
+        loop = asyncio.get_running_loop()
+        if self._redis is None or self._client_loop is not loop:
+            # The previous client belongs to a loop that is gone or not
+            # ours; it is dropped, never used from this loop.
+            self._redis = self._client_factory()
+            self._client_loop = loop
+        return self._redis
 
     async def now(self) -> int:
         # Two independent clock pairs are sampled around the SAME Redis
@@ -195,7 +219,7 @@ class RedisTimeSource(TrustedTimeSource):
         mono_before = time.monotonic()
         try:
             secs, _micros = await asyncio.wait_for(
-                self._redis.time(), timeout=self._op_timeout
+                self._client().time(), timeout=self._op_timeout
             )
         except Exception as exc:
             raise TimeTrustError(
@@ -252,12 +276,20 @@ def trusted_time_source_from_env(env: Optional[Mapping[str, str]] = None) -> Tru
     env = os.environ if env is None else env
     backend = env.get("MCC_TIME_TRUST_BACKEND", "local").strip().lower()
     if backend in ("local", "", "none"):
+        from .deployment_mode import EnforcementConfigError, is_enforcement_mode
+        if is_enforcement_mode(env):
+            # Fail closed: each replica's own clock, unchecked against any
+            # shared reference, is what T-04 is about. Enforcement requires
+            # the shared, validated clock.
+            raise EnforcementConfigError([
+                "MCC_TIME_TRUST_BACKEND is local (each process trusts its own clock); "
+                "enforcement requires MCC_TIME_TRUST_BACKEND=redis"])
         return LocalTimeSource()
     if backend == "redis":
         from .redis_client import RedisConfigError, redis_client_from_env
 
         try:
-            client = redis_client_from_env(env)
+            redis_client_from_env(env)   # validates the configuration now, fail closed
         except RedisConfigError as exc:
             raise TimeTrustConfigError(
                 "MCC_TIME_TRUST_BACKEND=redis requires MCC_REDIS_URL; refusing to "
@@ -280,7 +312,7 @@ def trusted_time_source_from_env(env: Optional[Mapping[str, str]] = None) -> Tru
                 raise TimeTrustConfigError(f"{key}={v!r} is not a valid number") from exc
 
         return RedisTimeSource(
-            client,
+            client_factory=lambda: redis_client_from_env(env),
             max_skew_seconds=_f("MCC_CLOCK_MAX_SKEW_SECONDS", DEFAULT_MAX_SKEW_SECONDS),
             max_round_trip_seconds=_f(
                 "MCC_CLOCK_MAX_ROUND_TRIP_SECONDS", DEFAULT_MAX_ROUND_TRIP_SECONDS
