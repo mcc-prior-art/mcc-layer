@@ -72,6 +72,7 @@ from mcc_core import (
 )
 from mcc_core import redis_keys
 from mcc_core.audit_integrity import integrity_refusal, required_integrity_monitor
+from mcc_core.trusted_time import trusted_time_source_from_env
 from mcc_core.deployment_mode import (
     is_enforcement_mode,
     refuse_development_settings,
@@ -608,7 +609,8 @@ class GovernancePipeline:
     def __init__(self, *, signing_key: SigningKey, engine: DecisionEngine, audit: AuditLog,
                  trusted_evaluators: Dict[str, Any], threshold: int, audience: str,
                  challenge_ttl: int, registries: GovernanceRegistries,
-                 integrity_monitor: Optional[Any] = None) -> None:
+                 integrity_monitor: Optional[Any] = None,
+                 time_source: Optional[Any] = None) -> None:
         self.engine = engine
         self.policy_hash = engine.policy_hash
         self.threshold = threshold
@@ -619,9 +621,13 @@ class GovernancePipeline:
         self.nonce_registry = registries.nonce
         self.gate = ExecutionGate(
             trusted_keys={signing_key.kid: signing_key.public_key()}, audience=audience,
-            nonce_registry=self.nonce_registry, policy_hash=engine.policy_hash)
+            nonce_registry=self.nonce_registry, policy_hash=engine.policy_hash,
+            time_source=time_source)
+        # One clock for the gate, the challenge, the coordinator and token
+        # issuance (MCC_TIME_TRUST_BACKEND; refused as "local" in enforcement).
+        self.time_source = self.gate.time_source
         self.challenges = ChallengeService(
-            registries.challenge, default_ttl_seconds=challenge_ttl)
+            registries.challenge, default_ttl_seconds=challenge_ttl, time_source=self.time_source)
         # require_consensus + require_challenge => no actuation without a valid
         # quorum bound to a gateway-issued, single-use challenge.
         self.coordinator = EnforcementCoordinator(
@@ -631,7 +637,8 @@ class GovernancePipeline:
             challenges=self.challenges, require_challenge=True,
             # Votes and the challenge are re-checked against the token's tenant.
             bind_consensus_tenant=True,
-            integrity_monitor=integrity_monitor)
+            integrity_monitor=integrity_monitor,
+            time_source=self.time_source)
 
     async def issue_challenge(self, *, actor: str, action: str, resource: Optional[str],
                               args: Dict[str, Any], tenant_id: str):
@@ -686,6 +693,7 @@ class GovernancePipeline:
             return False, None, "challenge binding mismatch; fail-closed", None
 
         token = self.engine.issue_token(
+            now=await self.time_source.now(),
             verdict=verdict, subject=actor, action=action, payload=args,
             constraints=constraints, nonce=rec.nonce, actor_id=actor, resource_id=resource,
             auth_claims={"challenge_id": challenge_id}, audit_ref=audit_ref,
@@ -761,8 +769,12 @@ class MCC:
         # Audit-chain integrity: verified before startup completes and then
         # periodically (startup hook below). Mandatory in enforcement mode,
         # opt-in elsewhere (MCC_REQUIRE_AUDIT_INTEGRITY).
+        # The trusted clock of this service (MCC_TIME_TRUST_BACKEND). A
+        # misconfigured one refuses startup; enforcement refuses "local".
+        self.time_source = trusted_time_source_from_env(os.environ)
         self.integrity_monitor = required_integrity_monitor(
-            os.environ, self.audit, service="main.py", log_name="main")
+            os.environ, self.audit, service="main.py", log_name="main",
+            time_source=self.time_source)
 
         # No trusted policy bundle -> no decision engine -> no tokens (fail-closed).
         self.engine: Optional[DecisionEngine] = None
@@ -805,6 +817,7 @@ class MCC:
                 trusted_evaluators=trusted, threshold=settings.consensus_threshold,
                 audience=settings.token_audience, challenge_ttl=settings.challenge_ttl_seconds,
                 registries=registries, integrity_monitor=self.integrity_monitor,
+                time_source=self.time_source,
             )
             logger.info(
                 "governance ACTIVE | evaluators=%d | threshold=%d | backend=%s | replay_scope=%s",
@@ -1019,6 +1032,7 @@ class MCC:
                     if self.engine is None:
                         raise RuntimeError("decision engine unavailable")
                     decision_token = self.engine.issue_token(
+                        now=await self.time_source.now(),
                         verdict=policy_decision.decision.value,
                         subject=actor,
                         action=req.intent,
