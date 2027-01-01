@@ -149,8 +149,14 @@ class GovernedMCCClient:
         # the coordinator: ``(proposed, reason) -> dict``. They are written to
         # an append-only chain, so they must not carry raw request values.
         decision_audit_details: Optional[Callable[[ProposedAction, str], Dict[str, Any]]] = None,
+        # Audit-chain integrity (``mcc_core.audit_integrity.AuditIntegrityMonitor``):
+        # checked before any token is signed AND by the coordinator before
+        # dispatch. None: not checked (the services set it; see
+        # ``set_integrity_monitor``).
+        integrity_monitor: Optional[Any] = None,
     ) -> None:
         self._decision_audit_details = decision_audit_details
+        self.integrity_monitor = integrity_monitor
         self.executor = executor
         self.authority = authority or default_demo_authority()
         self.policy_hash = policy_hash
@@ -211,7 +217,29 @@ class GovernedMCCClient:
             velocity_limits_for=lambda action: self._velocity_limits,
             approvals=self.approvals,
             consensus_verifier=consensus_verifier, require_consensus=consensus_required,
-            challenges=self.challenges, require_challenge=consensus_required)
+            challenges=self.challenges, require_challenge=consensus_required,
+            integrity_monitor=integrity_monitor)
+
+    def set_integrity_monitor(self, monitor: Any) -> None:
+        """Bind the audit-integrity monitor to both boundaries: issuance (this
+        client, before signing) and dispatch (the coordinator). It watches
+        ``self.audit``, so it can only be built after this client."""
+        self.integrity_monitor = monitor
+        self.coordinator.integrity_monitor = monitor
+
+    async def _integrity_blocked(self, verdict_value: str, proposed: ProposedAction,
+                                 forward: Dict[str, Any]) -> Optional[GovernedResult]:
+        """A non-executing result when the audit chain is not verified HEALTHY,
+        checked before a token is signed. Shaped like a dispatch refusal; not
+        recorded, because the chain it would go to is the one in doubt."""
+        from mcc_core.audit_integrity import integrity_refusal
+        reason = await integrity_refusal(self.integrity_monitor)
+        if reason is None:
+            return None
+        return GovernedResult(
+            verdict=verdict_value, executed=False, status="BLOCKED", reason=reason,
+            proposed_payload=dict(proposed.payload), action=proposed.action,
+            correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id)
 
     # ---- helpers ----
 
@@ -336,11 +364,17 @@ class GovernedMCCClient:
                         proposed_payload=dict(proposed.payload), action=proposed.action,
                         authorized_payload=dict(forward), applied_changes=list(decision.applied_changes or []),
                         correlation_id=proposed.correlation_id, transaction_id=proposed.transaction_id))
+                blocked = await self._integrity_blocked(verdict_value, proposed, forward)
+                if blocked is not None:
+                    return blocked
                 token = self._issue_token(proposed, verdict, forward, decision.constraints,
                                           nonce=challenge.nonce, challenge_id=challenge.challenge_id)
                 result = await self._enforce(token, proposed.action, forward, proposed,
                                              consensus_votes=votes)
             else:
+                blocked = await self._integrity_blocked(verdict_value, proposed, forward)
+                if blocked is not None:
+                    return blocked
                 token = self._issue_token(proposed, verdict, forward, decision.constraints)
                 result = await self._enforce(token, proposed.action, forward, proposed)
             return self._from_actuation(verdict_value, proposed, forward, decision.applied_changes, result)
@@ -391,12 +425,18 @@ class GovernedMCCClient:
                         proposed_payload=dict(proposed.payload), action=proposed.action,
                         correlation_id=proposed.correlation_id,
                         transaction_id=proposed.transaction_id, approval_request_id=approval_id))
+                blocked = await self._integrity_blocked("ESCALATE", proposed, forward)
+                if blocked is not None:
+                    return blocked
                 token = self._issue_token(
                     proposed, Verdict.ALLOW, forward, {}, approval_id=approval_id,
                     nonce=challenge.nonce, challenge_id=challenge.challenge_id)
                 result = await self._enforce(token, proposed.action, forward, proposed,
                                              consensus_votes=votes)
             else:
+                blocked = await self._integrity_blocked("ESCALATE", proposed, forward)
+                if blocked is not None:
+                    return blocked
                 token = self._issue_token(proposed, Verdict.ALLOW, forward, {}, approval_id=approval_id)
                 result = await self._enforce(token, proposed.action, forward, proposed)
             out = self._from_actuation("ALLOW", proposed, forward, [], result)
@@ -467,6 +507,9 @@ class GovernedMCCClient:
                     "DENY", proposed,
                     "constrained body would be rewritten again; not the authorized constrained body; fail-closed")
 
+            blocked = await self._integrity_blocked("CONSTRAIN", proposed, forward)
+            if blocked is not None:
+                return blocked
             token = self._issue_token(
                 proposed, Verdict.CONSTRAIN, forward, decision.constraints,
                 nonce=challenge.nonce, challenge_id=challenge.challenge_id)

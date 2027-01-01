@@ -137,6 +137,38 @@ Both default to `None` (disabled) and are fully backward compatible: no
 existing caller or test that does not explicitly configure an
 `integrity_monitor` sees any behavior change.
 
+### The same control on `main.py` and the egress proxy
+
+Until 2027-01-01 only the gateway ran the monitor. Reproduced on `main` at
+`4cd7bdb`: a same-length rewrite of a record in the middle of the chain leaves
+the last record, and so `<log>.head`, intact. After it, the egress proxy still
+executed (`ALLOW`, one more upstream request) and `main.py` still issued a
+signed decision token. Both services now run the same monitor, built by
+`mcc_core.audit_integrity.required_integrity_monitor()` (the gateway uses the
+same function):
+
+| Service | Issuance boundary | Dispatch boundary | Operational view |
+|---|---|---|---|
+| egress proxy | `GovernedMCCClient` checks the monitor before each of its token signings (`submit`, `execute_with_approval`, `execute_constrained`): `503 DEPENDENCY_UNAVAILABLE`, nothing sent | the client's own `EnforcementCoordinator` gets the same monitor | `/ready` has `checks.audit_integrity` and is `503` while it is false |
+| `main.py` | `MCC.evaluate()` checks it first, before the idempotency cache, a policy engine or an audit write: `DENY`, no token, nothing cached | the `GovernancePipeline` coordinator gets the same monitor | `/health` reports `audit_integrity` |
+
+In each service the two boundaries are tested one at a time, with the other
+removed, and a non-vacuity test removes both and shows the rewritten chain
+going unnoticed (`tests/test_runtime_audit_integrity.py`). Fresh-process
+startup tests (`tests/test_enforcement_startup.py`) show that in enforcement
+mode both services refuse to start on a rewritten record, on a missing log
+without `MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP`, or with
+`MCC_REQUIRE_AUDIT_INTEGRITY=0`.
+
+**Upgrading an enforcement deployment of `main.py` or the egress proxy:** an
+existing, intact log starts as before. A deployment whose log does not exist
+yet must start once with `MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP=1`, then
+have the flag removed. Each service keeps its own log, so with
+`MCC_AUDIT_INTEGRITY_BACKEND=redis` each has its own registry key:
+`mcc:v1:{env}:integrity` (gateway, unchanged), `…:integrity:main` and
+`…:integrity:egress`. Sharing one key between two different logs would be
+reported as an identity conflict and block both.
+
 ## Multi-worker / cross-process consistency
 
 Each worker's local, in-process state is never the source of truth. A
