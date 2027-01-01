@@ -326,6 +326,16 @@ class EgressRuntime:
         # ``self.operator`` does, reached exclusively via app.py's
         # ``require_operator``-gated endpoints.
         self.operator = OperatorConsole(self.client)
+        # Audit-chain integrity: verified at startup and periodically; while it
+        # is not HEALTHY nothing is issued (client) or sent (coordinator).
+        # Mandatory in enforcement mode, opt-in elsewhere
+        # (MCC_REQUIRE_AUDIT_INTEGRITY). The periodic pass is started on the
+        # app's event loop (see app.py).
+        from mcc_core.audit_integrity import required_integrity_monitor
+        self.integrity_monitor = required_integrity_monitor(
+            env, self.client.audit, service="egress proxy", log_name="egress")
+        if self.integrity_monitor is not None:
+            self.client.set_integrity_monitor(self.integrity_monitor)
         # Share the runtime's audit chain so the executor can append safe egress
         # execution metadata to the SAME hash chain (post-actuation; the durable
         # pre-actuation record remains the coordinator's responsibility).
