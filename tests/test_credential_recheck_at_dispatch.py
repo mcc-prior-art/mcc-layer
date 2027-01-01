@@ -18,6 +18,8 @@ import asyncio
 import json
 import uuid
 
+import httpx
+
 import pytest
 
 from mcc_core import InMemoryRevocationRegistry
@@ -188,3 +190,82 @@ def test_gateway_consensus_route_credential_revoked_before_dispatch_executes_not
     out = r.json()
     assert out["status"] == "BLOCKED" and "AGENT_CREDENTIAL_REVOKED" in out["reason"], out
     assert len(recorded_receipts()) == 0
+
+
+# ======================================================================
+# Pilot Execution API (real HTTP server, real auth middleware)
+# ======================================================================
+
+@pytest.fixture()
+def pea():
+    import tempfile
+    from pathlib import Path
+
+    from fastapi import FastAPI
+
+    from examples._demo_server import DemoServer, free_port
+    from examples.external_pilot.actuator.demo_actuator import build_demo_actuator
+    from examples.external_pilot.scenarios import ACTION, TENANTS_AUTHORITY
+    from gateway.proposal_api import mount_proposal_routes
+    from gateway.proposal_execution_api import mount_proposal_execution_routes
+    from gateway.proposal_execution_stack import build_proposal_execution_stack
+    from mcc_core import InMemoryIdempotencyRegistry, InMemoryNonceRegistry
+    from mcc_core.agent_identity import AGENT_IDENTITY_STRICT, AgentCredentialRegistry
+    from mcc_proposal import InMemoryProposalRegistry, MCCProposalService
+    upstream, ledger = build_demo_actuator()
+    proposals, idem = InMemoryProposalRegistry(), InMemoryIdempotencyRegistry()
+    stack = build_proposal_execution_stack(
+        proposals=proposals, idempotency=idem, nonces=InMemoryNonceRegistry(),
+        tenants=TENANTS_AUTHORITY, action=ACTION, upstream=upstream,
+        audit_log_path=str(Path(tempfile.mkdtemp()) / "audit.jsonl"))
+    tenant = next(iter(TENANTS_AUTHORITY))
+    reg = AgentCredentialRegistry.from_key_map({"pea-key-a": (tenant, "agent/a")})
+    app = FastAPI()
+    mount_proposal_routes(app, MCCProposalService(proposals=proposals, durable_execution_state=idem),
+                          agent_credentials=reg, identity_mode=AGENT_IDENTITY_STRICT)
+    mount_proposal_execution_routes(app, stack.service, agent_credentials=reg,
+                                    identity_mode=AGENT_IDENTITY_STRICT)
+    port = free_port()
+    srv = DemoServer(app, port)
+    srv.start()
+    cred = reg.authenticate("pea-key-a").agent.credential_id
+    yield (f"http://127.0.0.1:{port}", ledger, ACTION, upstream.resource, stack, app, cred)
+    srv.stop()
+
+
+def _pea_propose(base, op, action, resource):
+    r = httpx.post(f"{base}/v1/proposals", headers={"x-api-key": "pea-key-a"}, timeout=15, json={
+        "logical_operation_id": op, "actor": "agent/a", "action": action, "resource": resource,
+        "payload": {"title": "f2", "amount": 1}})
+    assert r.json()["status"] == "PROPOSED", r.text
+
+
+def test_pilot_execution_api_credential_revoked_before_dispatch_executes_nothing(pea):
+    base, ledger, action, resource, stack, app, cred = pea
+    _pea_propose(base, "op-f2", action, resource)
+    revs = app.state.mcc_agent_revocations
+    assert stack.coordinator.credential_revocations is revs
+    real = _revoke_during_reservation(stack.coordinator, revs, cred)
+    try:
+        r = httpx.post(f"{base}/v1/operations/op-f2/execute", headers={"x-api-key": "pea-key-a"},
+                       timeout=15)
+    finally:
+        stack.coordinator.idempotency.reserve = real
+    assert "AGENT_CREDENTIAL_REVOKED" in r.text, r.text
+    assert ledger.entries == []
+
+
+def test_pilot_execution_api_token_names_the_credential(pea):
+    base, ledger, action, resource, stack, app, cred = pea
+    _pea_propose(base, "op-f2b", action, resource)
+    seen = []
+    real = stack.coordinator.enforce
+
+    async def enforce(**kw):
+        seen.append(kw["token"])
+        return await real(**kw)
+    stack.coordinator.enforce = enforce
+    r = httpx.post(f"{base}/v1/operations/op-f2b/execute", headers={"x-api-key": "pea-key-a"},
+                   timeout=15)
+    assert r.json()["status"] == "EXECUTED" and len(ledger.entries) == 1
+    assert seen[0]["auth_claims"]["credential_id"] == cred

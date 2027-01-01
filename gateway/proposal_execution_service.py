@@ -217,6 +217,7 @@ class ProposalExecutionService:
     async def authorize_and_execute(
         self, *, tenant_id: str, logical_operation_id: str,
         principal_id: Optional[str] = None,
+        credential_id: Optional[str] = None,
     ) -> ProposalExecOutcome:
         """Authorize and (if authority allows) execute exactly one
         tenant-owned proposal. Takes NO payload/action/resource parameter --
@@ -342,6 +343,10 @@ class ProposalExecutionService:
         forward_context = dict(decision.forward_context or payload)
 
         auth_claims = dict(profile.auth_claims(forward_context))
+        if credential_id:
+            # F2: signed, so the coordinator can re-check this credential
+            # against the revocation list immediately before dispatch.
+            auth_claims["credential_id"] = credential_id
         token = self._engine.issue_token(
             verdict=decision.verdict.value,
             subject=actor,

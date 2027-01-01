@@ -206,7 +206,7 @@ def test_one_revocation_stops_the_agent_on_every_service_at_once(redis_env, tmp_
             while not stop.is_set():
                 started = time.monotonic()
                 status = client.request(method, url, **({"json": {}} if method == "POST" else {})).status_code
-                seen.append((index, started, status))
+                seen.append((index, started, time.monotonic(), status))
 
     threads = [threading.Thread(target=traffic, args=(i, *t)) for i, t in enumerate(targets) for _ in range(3)]
     try:
@@ -214,6 +214,12 @@ def test_one_revocation_stops_the_agent_on_every_service_at_once(redis_env, tmp_
             t.start()
         time.sleep(1.0)
         base = targets[0][1].rsplit("/approvals", 1)[0]
+        # The revocation takes effect when the list is written, somewhere
+        # between sending this request and receiving its answer. "Before" is
+        # therefore only what was answered before it was sent, "after" only
+        # what started after its answer (a request in flight across the write
+        # may get either answer).
+        sent = time.monotonic()
         r = httpx.post(f"{base}/agents/credentials/cred-a-1/revoke", headers=first.op, timeout=10)
         done = time.monotonic()
         assert r.status_code == 200 and r.json()["shared"] is True
@@ -223,8 +229,8 @@ def test_one_revocation_stops_the_agent_on_every_service_at_once(redis_env, tmp_
             t.join(timeout=15)
 
         for index in range(3):
-            before = [s for i, at, s in seen if i == index and at < done - 0.2]
-            after = [s for i, at, s in seen if i == index and at > done]
+            before = [s for i, _, answered, s in seen if i == index and answered < sent]
+            after = [s for i, started, _, s in seen if i == index and started > done]
             assert before and 403 not in before and 503 not in before, (index, set(before))
             assert len(after) > 5 and set(after) == {403}, (index, set(after))
 

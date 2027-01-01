@@ -59,7 +59,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 
 from gateway.proposal_api import get_principal_dependency
 from mcc_core.agent_signature import install_agent_auth
@@ -131,16 +131,25 @@ def mount_proposal_execution_routes(
     # tenant keys only in explicit legacy mode. See get_principal_dependency.
     install_agent_auth(app, agent_credentials)
     get_principal = get_principal_dependency(tenants, agent_credentials, identity_mode)
+    # F2: the coordinator re-checks the token's agent credential against the
+    # same revocation list the auth middleware asks, immediately before
+    # dispatch ownership.
+    revocations = getattr(app.state, "mcc_agent_revocations", None)
+    coordinator = getattr(service, "_coordinator", None)
+    if revocations is not None and coordinator is not None \
+            and getattr(coordinator, "credential_revocations", None) is None:
+        coordinator.credential_revocations = revocations
 
     @app.post("/v1/operations/{logical_operation_id}/execute")
     async def execute_operation(
-        logical_operation_id: str, ident=Depends(get_principal),
+        logical_operation_id: str, request: Request, ident=Depends(get_principal),
     ) -> Dict[str, Any]:
         tenant, principal = ident
         if principal is None and not _legacy(identity_mode):
             raise HTTPException(status_code=403, detail="AGENT_IDENTITY_REQUIRED; fail-closed")
         outcome = await service.authorize_and_execute(
             tenant_id=tenant, logical_operation_id=logical_operation_id, principal_id=principal,
+            credential_id=getattr(request.state, "mcc_credential_id", None),
         )
         body = _exec_outcome_to_response(outcome)
         code = _EXEC_STATUS_HTTP_CODE.get(outcome.status, 500)
