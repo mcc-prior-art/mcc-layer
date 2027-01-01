@@ -584,7 +584,8 @@ Regression suite: `tests/test_f1b_runtime_identity_http.py`.
   - *MVP interceptor*: removed. It bound the caller's identity but not the
     destination host, method or query. Use the egress proxy.
   - *Egress proxy*: `X-API-Key` must be a registered credential of the
-    proxy's tenant (`MCC_EGRESS_TENANT_ID`, default `governed-agent-demo`);
+    proxy's tenant (`MCC_EGRESS_TENANT_ID`, default `governed-agent-demo`, which
+    enforcement mode refuses);
     `actor` must equal the principal.
   - *`main.py`*: tenant and principal from the credential;
     `agent/<session_id>` must equal the principal (the token subject IS the

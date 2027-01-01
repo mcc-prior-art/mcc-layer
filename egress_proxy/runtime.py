@@ -46,7 +46,7 @@ from mcc_core.deployment_mode import (
     service_key_problems,
 )
 
-from mcc_core.governed_client import GovernedMCCClient, OperatorConsole
+from mcc_core.governed_client import DEMO_TENANT_ID, GovernedMCCClient, OperatorConsole
 
 from .config import EgressSettings
 from .executor import HTTPEgressExecutor
@@ -244,6 +244,8 @@ def enforcement_problems(settings: EgressSettings) -> List[str]:
         problems.append("MCC_EGRESS_MAX_REFUSALS is 0 (an agent may probe the policy without limit)")
     if settings.allow_loopback:
         problems.append("MCC_EGRESS_ALLOW_LOOPBACK is on (test-only)")
+    if settings.tenant_id == DEMO_TENANT_ID:
+        problems.append(f"MCC_EGRESS_TENANT_ID is the demo tenant {DEMO_TENANT_ID!r}")
     return problems
 
 

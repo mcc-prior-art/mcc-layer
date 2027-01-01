@@ -127,6 +127,7 @@ def _egress_env(pem, **over):
     return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_EGRESS_API_KEY": AGENT_KEY,
             "MCC_EGRESS_OPERATOR_API_KEY": OPERATOR_KEY, "MCC_EGRESS_SIGNING_KEY_PATH": pem,
             "MCC_EGRESS_ALLOWED_PATHS": "/charge", "MCC_EGRESS_ALLOWED_BODY_FIELDS": "amount",
+            "MCC_EGRESS_TENANT_ID": "tenant-prod",
             # First start of a new deployment: its audit log is still empty.
             "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP": "1", **over}
 
@@ -201,6 +202,8 @@ def test_unknown_deployment_mode_refuses_startup(module, tmp_path):
     ("egress_proxy.app", _egress_env, {"MCC_EGRESS_REQUIRE_HTTPS": "false"}, "plain HTTP"),
     ("egress_proxy.app", _egress_env, {"MCC_EGRESS_ALLOW_LOOPBACK": "true"},
      "MCC_EGRESS_ALLOW_LOOPBACK"),
+    ("egress_proxy.app", _egress_env, {"MCC_EGRESS_TENANT_ID": "governed-agent-demo"},
+     "MCC_EGRESS_TENANT_ID"),
 ])
 def test_each_development_setting_alone_refuses_startup(module, env, override, named, pem, tmp_path):
     r = _start(module, tmp_path, **env(pem, **override))
