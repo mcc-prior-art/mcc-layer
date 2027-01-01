@@ -45,6 +45,13 @@ def make_ca(common_name: Optional[str] = None) -> Tuple[ec.EllipticCurvePrivateK
         .serial_number(x509.random_serial_number())
         .not_valid_before(_now() - DAY).not_valid_after(_now() + DAY)
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        # RFC 5280 extensions a strict verifier (Python 3.13+ sets
+        # VERIFY_X509_STRICT by default) requires of a CA certificate.
+        .add_extension(x509.KeyUsage(
+            digital_signature=True, key_cert_sign=True, crl_sign=True, content_commitment=False,
+            key_encipherment=False, data_encipherment=False, key_agreement=False,
+            encipher_only=False, decipher_only=False), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(key, hashes.SHA256()))
     return key, cert
 
@@ -62,6 +69,12 @@ def make_leaf(ca_key, ca_cert, hostname: str, *, not_before=None, not_after=None
         .not_valid_before(not_before or (_now() - DAY))
         .not_valid_after(not_after or (_now() + DAY))
         .add_extension(x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False)
+        # Authority/Subject Key Identifier: required by a strict verifier
+        # (Python 3.13+ default), otherwise every leaf fails with "Missing
+        # Authority Key Identifier" before the property under test is reached.
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(
+            signer.public_key()), critical=False)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(signer, hashes.SHA256()))
     return key, cert
 
