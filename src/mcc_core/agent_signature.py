@@ -99,7 +99,7 @@ class AgentRequestVerifier:
         try:
             now = await self._time.now()
         except TimeTrustError:
-            return "AGENT_SIGNATURE_CLOCK_UNTRUSTED", {}
+            return SIGNATURE_CLOCK_UNTRUSTED, {}
         if not 0 < token["exp"] - token["iat"] <= MAX_LIFETIME_SECONDS:
             return "AGENT_SIGNATURE_LIFETIME", {}
         if token["iat"] > now + CLOCK_SKEW_SECONDS or token["exp"] <= now - CLOCK_SKEW_SECONDS:
@@ -129,12 +129,15 @@ class AgentRequestVerifier:
 
 
 SIGNATURE_STORE_UNAVAILABLE = "AGENT_SIGNATURE_STORE_UNAVAILABLE"
+SIGNATURE_CLOCK_UNTRUSTED = "AGENT_SIGNATURE_CLOCK_UNTRUSTED"
 
 
 def refusal_status(error: str) -> int:
-    """HTTP status for a refused signed request: 503 when the one-time-id
-    store could not answer (retry later), 403 revoked, 401 otherwise."""
-    if error == SIGNATURE_STORE_UNAVAILABLE:
+    """HTTP status for a refused signed request: 503 when the service could not
+    check it (the one-time-id store or the shared clock did not answer; retry
+    later -- the signature itself may be fine), 403 revoked, 401 otherwise.
+    The request is refused in every case."""
+    if error in (SIGNATURE_STORE_UNAVAILABLE, SIGNATURE_CLOCK_UNTRUSTED):
         return 503
     return 403 if error == "AGENT_CREDENTIAL_REVOKED" else 401
 
@@ -168,7 +171,7 @@ class AgentAuthMiddleware:
         error, token = await self.verifier.claims(
             values[0].decode("latin-1"), method=scope["method"], target=_target(scope))
         if error is not None:
-            return await _refuse(send, 401, error)
+            return await _refuse(send, refusal_status(error), error)
 
         body, receive = await _read_body(receive, send)
         if body is None:

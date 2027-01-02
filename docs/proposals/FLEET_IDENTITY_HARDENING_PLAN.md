@@ -72,6 +72,17 @@
 > own instead of the shared operator key. A test over all compose files keeps
 > bearer keys out.
 
+> **Status update (F7, fleet validation, 2027-01-02):** section 5 ran on one
+> host; see `docs/FLEET_VALIDATION.md`. Layer A: 8,997,000 ordered pairs, 0
+> accepted. Layer B: 3 + 1 real `gateway.app` processes on one real Redis in
+> enforcement mode, 11,570 attack attempts, 0 unauthorized actuations at the
+> external service; replay and races never executed twice; revocation stops
+> the next request on every replica; Redis loss and a rolled-back registry
+> fail closed. **Open:** the container layer (no Docker daemon in that
+> environment), multi-host and managed-Redis failover, and the capacity
+> targets, which were **missed** on a shared 4-vCPU host (~130
+> executions/s). The fleet objective stays **OPEN**.
+
 ## 1. Objective and threat model
 
 **Objective.** A fully compromised agent B must not acquire agent A's identity
@@ -329,7 +340,7 @@ separately deployed runtimes) is implemented in the PR stacked on F1. AX may req
 to merge together with PR #135, because PR #135 alone leaves the verified
 same-tenant impersonation path through gateway consensus.
 
-## 5. Phase 3: reproducible 3,000-principal adversarial validation [proposed]
+## 5. Phase 3: reproducible 3,000-principal adversarial validation [run on one host, see docs/FLEET_VALIDATION.md]
 
 ### 5.1 Terms (never conflated in reporting)
 

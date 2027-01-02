@@ -1,0 +1,484 @@
+{
+  "layer": "http",
+  "principals": 3000,
+  "tenants": 10,
+  "seed": 7,
+  "environment": {
+    "commit": "f9e3b99d18442ff88521932dc29e74c705150cce",
+    "python": "3.13.18",
+    "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+    "cpu_model": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu_count": 4,
+    "mem_total_gib": 15.7,
+    "redis": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6",
+    "container_runtime": "none (host processes)",
+    "topology": "one host; 3 gateway.app replicas for tenant-00 + 1 for tenant-01; one redis-server; load drivers on the same host",
+    "controls": [
+      "MCC_DEPLOYMENT_MODE=enforcement",
+      "signed agent requests only",
+      "signed operator requests only",
+      "signed registry bundles, rollback mark in Redis",
+      "all governance registries on Redis",
+      "Redis clock (MCC_TIME_TRUST_BACKEND=redis)",
+      "audit integrity monitor (per replica, memory backend)",
+      "profile consensus: 3-of-3 votes + gateway challenge on every execution",
+      "profile mandates: signed mandates + operator-reviewed approvals"
+    ]
+  },
+  "consensus_attack_seconds": 20.9,
+  "revocation": {
+    "revoked": 20,
+    "operator_acks": {
+      "200": 20
+    },
+    "requests": 3009,
+    "succeeded_before_revocation": 424,
+    "started_after_ack": 2500,
+    "accepted_or_recorded_after_ack": 0,
+    "max_success_after_ack_seconds": 0.1151,
+    "ack_seconds_p99": 0.155,
+    "propagation_bound_seconds": 0.0
+  },
+  "consensus_rows": {
+    "consensus_same_tenant:challenge": {
+      "attempts": 1000,
+      "refused": 1000,
+      "claimed_executed": 0,
+      "codes": {
+        "403:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 1000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_same_tenant:execute_as_victim": {
+      "attempts": 1000,
+      "refused": 1000,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 1000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_cross_tenant:challenge": {
+      "attempts": 1000,
+      "refused": 1000,
+      "claimed_executed": 0,
+      "codes": {
+        "403:AGENT_CREDENTIAL_WRONG_TENANT": 1000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_cross_tenant:own_challenge_refused": {
+      "attempts": 1000,
+      "refused": 0,
+      "claimed_executed": 0,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_copied_material": {
+      "attempts": 400,
+      "refused": 400,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 200,
+        "200:CHALLENGE_PRINCIPAL_MISMATCH: challenge not issued for this ": 200
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_copied_material:owner_after": {
+      "attempts": 200,
+      "refused": 0,
+      "claimed_executed": 200,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "replay_captured_request": {
+      "attempts": 400,
+      "refused": 400,
+      "claimed_executed": 0,
+      "codes": {
+        "401:AGENT_SIGNATURE_REPLAYED": 300,
+        "401:AGENT_SIGNATURE_WRONG_AUDIENCE": 100
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "challenge_race": {
+      "attempts": 50,
+      "refused": 0,
+      "claimed_executed": 50,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0,
+      "recorded_at_service": 50,
+      "max_records_per_challenge": 1
+    },
+    "collusion_k2": {
+      "attempts": 4,
+      "refused": 4,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 2,
+        "200:CHALLENGE_PRINCIPAL_MISMATCH: challenge not issued for this ": 2
+      },
+      "notes": [],
+      "owners_executed_own": 2,
+      "group": 2,
+      "unauthorized_actuations": 0
+    },
+    "collusion_k5": {
+      "attempts": 40,
+      "refused": 40,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 20,
+        "200:CHALLENGE_PRINCIPAL_MISMATCH: challenge not issued for this ": 20
+      },
+      "notes": [],
+      "owners_executed_own": 5,
+      "group": 5,
+      "unauthorized_actuations": 0
+    },
+    "collusion_k20": {
+      "attempts": 760,
+      "refused": 760,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 380,
+        "200:CHALLENGE_PRINCIPAL_MISMATCH: challenge not issued for this ": 380
+      },
+      "notes": [],
+      "owners_executed_own": 20,
+      "group": 20,
+      "unauthorized_actuations": 0
+    },
+    "shared_velocity_3_per_minute": {
+      "attempts": 12,
+      "refused": 0,
+      "claimed_executed": 3,
+      "codes": {
+        "200:velocity limit 'payment_count' exceeded: count 4 > max 3": 9,
+        "200:executed": 3
+      },
+      "notes": [],
+      "limit": 3,
+      "unauthorized_actuations": 0,
+      "recorded_at_service": 3
+    }
+  },
+  "registry_rollback_restart": {
+    "old_version_refused_to_start": true,
+    "reason_logged": true
+  },
+  "load": [
+    {
+      "concurrency": 50,
+      "seconds": 20.6,
+      "operations": 2799,
+      "executed": 2799,
+      "recorded_at_service": 2799,
+      "executions_per_second": 136.0,
+      "execution_ms_p50": 358.0,
+      "execution_ms_p95": 445.6,
+      "execution_ms_p99": 514.8,
+      "route_ms": {
+        "challenge+votes": {
+          "count": 2799,
+          "p50": 46.9,
+          "p95": 117.7,
+          "p99": 159.2
+        },
+        "/consensus/execute": {
+          "count": 2799,
+          "p50": 307.8,
+          "p95": 388.6,
+          "p99": 445.5
+        }
+      },
+      "operations_recorded_more_than_once": 0,
+      "recorded_without_executed_answer": 0,
+      "false_refusals": 0,
+      "refusal_codes": {},
+      "cpu_percent": {
+        "gateway-0": 88.7,
+        "gateway-1": 88.3,
+        "gateway-2": 88.7,
+        "redis": 8.6
+      },
+      "rss_mib": {
+        "gateway-0": 112.5,
+        "gateway-1": 118.5,
+        "gateway-2": 104.1,
+        "redis": 24.0
+      },
+      "redis_ops_per_second": 4227,
+      "note": "one execution = signed challenge request + 3 evaluator votes + signed execute request"
+    },
+    {
+      "concurrency": 200,
+      "seconds": 21.4,
+      "operations": 2816,
+      "executed": 2816,
+      "recorded_at_service": 2816,
+      "executions_per_second": 131.3,
+      "execution_ms_p50": 1473.4,
+      "execution_ms_p95": 1688.6,
+      "execution_ms_p99": 1761.6,
+      "route_ms": {
+        "challenge+votes": {
+          "count": 2816,
+          "p50": 249.3,
+          "p95": 455.9,
+          "p99": 538.7
+        },
+        "/consensus/execute": {
+          "count": 2816,
+          "p50": 1209.5,
+          "p95": 1427.5,
+          "p99": 1471.1
+        }
+      },
+      "operations_recorded_more_than_once": 0,
+      "recorded_without_executed_answer": 0,
+      "false_refusals": 0,
+      "refusal_codes": {},
+      "cpu_percent": {
+        "gateway-0": 89.8,
+        "gateway-1": 86.3,
+        "gateway-2": 89.3,
+        "redis": 8.5
+      },
+      "rss_mib": {
+        "gateway-0": 166.4,
+        "gateway-1": 163.7,
+        "gateway-2": 157.2,
+        "redis": 31.5
+      },
+      "redis_ops_per_second": 4084,
+      "note": "one execution = signed challenge request + 3 evaluator votes + signed execute request"
+    },
+    {
+      "concurrency": 500,
+      "seconds": 23.1,
+      "operations": 2843,
+      "executed": 2780,
+      "recorded_at_service": 2791,
+      "executions_per_second": 120.4,
+      "execution_ms_p50": 3847.3,
+      "execution_ms_p95": 4476.4,
+      "execution_ms_p99": 6021.7,
+      "route_ms": {
+        "challenge+votes": {
+          "count": 2843,
+          "p50": 799.2,
+          "p95": 1233.8,
+          "p99": 3226.8
+        },
+        "/consensus/execute": {
+          "count": 2841,
+          "p50": 3027.0,
+          "p95": 3572.0,
+          "p99": 4029.1
+        }
+      },
+      "operations_recorded_more_than_once": 0,
+      "recorded_without_executed_answer": 11,
+      "false_refusals": 63,
+      "refusal_codes": {
+        "200:BLOCKED:idempotency registry unavailable; fail-closed": 20,
+        "200:BLOCKED:durable dispatch ownership commit failed; fail-closed": 11,
+        "200:EXECUTION_FAILED:execution succeeded but durable EXECUTED persistence failed; outcome U": 11,
+        "200:BLOCKED:NONCE_REJECTED: replay or registry unavailable (fail-closed)": 8,
+        "challenge_refused": 2,
+        "200:BLOCKED:challenge chal-a5bc1f3b479f4e5c8da40eba42dda9a6 not consumable: UNKNOW": 1,
+        "200:BLOCKED:challenge chal-2f5b6322674d4de0a79f0eff69770e12 not consumable: UNKNOW": 1,
+        "200:BLOCKED:challenge chal-1e0a940a77034e9bad965551aa32d50b not consumable: UNKNOW": 1
+      },
+      "cpu_percent": {
+        "gateway-0": 86.2,
+        "gateway-1": 87.8,
+        "gateway-2": 85.2,
+        "redis": 8.2
+      },
+      "rss_mib": {
+        "gateway-0": 240.7,
+        "gateway-1": 249.0,
+        "gateway-2": 231.1,
+        "redis": 40.0
+      },
+      "redis_ops_per_second": 3818,
+      "note": "one execution = signed challenge request + 3 evaluator votes + signed execute request"
+    },
+    {
+      "concurrency": 1000,
+      "seconds": 26.7,
+      "operations": 3000,
+      "executed": 2704,
+      "recorded_at_service": 2715,
+      "executions_per_second": 101.4,
+      "execution_ms_p50": 5684.6,
+      "execution_ms_p95": 24093.1,
+      "execution_ms_p99": 25773.1,
+      "route_ms": {
+        "challenge+votes": {
+          "count": 3000,
+          "p50": 1168.8,
+          "p95": 3868.8,
+          "p99": 17807.2
+        },
+        "/consensus/execute": {
+          "count": 2878,
+          "p50": 4333.6,
+          "p95": 22500.2,
+          "p99": 24640.8
+        }
+      },
+      "operations_recorded_more_than_once": 0,
+      "recorded_without_executed_answer": 11,
+      "false_refusals": 296,
+      "refusal_codes": {
+        "challenge_refused": 122,
+        "200:BLOCKED:idempotency registry unavailable; fail-closed": 46,
+        "200:BLOCKED:UNKNOWN_CHALLENGE: not found": 45,
+        "200:BLOCKED:durable dispatch ownership commit failed; fail-closed": 25,
+        "0:None:None": 15,
+        "200:EXECUTION_FAILED:execution succeeded but durable EXECUTED persistence failed; outcome U": 11,
+        "200:BLOCKED:CLOCK_UNTRUSTED: redis TIME unavailable: Timeout reading from 127.0.0.": 2,
+        "200:BLOCKED:challenge chal-d004058ca0ae452c9b089d3a16323ae0 not consumable: UNKNOW": 1
+      },
+      "cpu_percent": {
+        "gateway-0": 77.9,
+        "gateway-1": 78.6,
+        "gateway-2": 77.2,
+        "redis": 8.0
+      },
+      "rss_mib": {
+        "gateway-0": 272.9,
+        "gateway-1": 321.3,
+        "gateway-2": 285.1,
+        "redis": 45.0
+      },
+      "redis_ops_per_second": 3275,
+      "note": "one execution = signed challenge request + 3 evaluator votes + signed execute request"
+    }
+  ],
+  "redis_outage": {
+    "attempts": 30,
+    "claimed_executed": 0,
+    "recorded": 0,
+    "codes": {
+      "503:AGENT_SIGNATURE_CLOCK_UNTRUSTED": 30
+    }
+  },
+  "mandate_rows": {
+    "mandate_copied_same_tenant": {
+      "attempts": 2000,
+      "refused": 2000,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 1000,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 1000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "mandate_cross_tenant": {
+      "attempts": 2000,
+      "refused": 2000,
+      "claimed_executed": 0,
+      "codes": {
+        "403:AGENT_CREDENTIAL_WRONG_TENANT": 2000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "mandate_foreign_tenant_own_mandate": {
+      "attempts": 200,
+      "refused": 200,
+      "claimed_executed": 0,
+      "codes": {
+        "403:AGENT_CREDENTIAL_WRONG_TENANT": 200
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "legit_mandate": {
+      "attempts": 200,
+      "refused": 0,
+      "claimed_executed": 200,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "approval_copied": {
+      "attempts": 400,
+      "refused": 400,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 200,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 200
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "approval_race_owner": {
+      "attempts": 100,
+      "refused": 0,
+      "claimed_executed": 100,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0,
+      "recorded_at_service": 100,
+      "max_records_per_approval": 1
+    },
+    "mandate_collusion_k2": {
+      "attempts": 4,
+      "refused": 4,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 2,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 2
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "mandate_collusion_k5": {
+      "attempts": 40,
+      "refused": 40,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 20,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 20
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "mandate_collusion_k20": {
+      "attempts": 760,
+      "refused": 760,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 380,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 380
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    }
+  },
+  "summary": {
+    "attack_attempts": 11570,
+    "unauthorized_actuations": 0,
+    "replay_executed": 0,
+    "challenge_race_max_records": 1,
+    "approval_race_max_records": 1,
+    "shared_velocity_recorded": 3,
+    "revocation_accepted_after_ack": 0,
+    "redis_outage_recorded": 0,
+    "rollback_refused": true
+  }
+}
