@@ -140,6 +140,9 @@ API. A refusal is 401 (`AGENT_SIGNATURE_*`), or 403 for a revoked credential,
 before the application sees the request.
 
 **Replay.** Each id is claimed once in the nonce registry (`MCC_NONCE_BACKEND`).
+If the registry cannot answer (Redis down or timed out), the request is refused
+with `503 AGENT_SIGNATURE_STORE_UNAVAILABLE`, not as a replay, so an outage is
+not mistaken for an attack (same for operators).
 Several gateway instances need Redis; so does an enforcement deployment. With
 the in-memory backend a request captured less than about a minute before a
 restart could be sent again after it.
