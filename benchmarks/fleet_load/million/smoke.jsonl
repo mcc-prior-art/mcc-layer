@@ -1,0 +1,19 @@
+{"worker": 0, "ready": 1000, "preflight": 100, "setup_s": 0.23537644599991836}
+{"worker": 1, "ready": 1000, "preflight": 100, "setup_s": 0.23651858199991693}
+{"all_ready": 2000, "shards": 2, "limit": 8}
+{"acknowledged": 200, "seconds": 0.18679823399997986}
+{"worker": 1, "finished": 250, "seconds": 0.6653098199999476}
+{"worker": 1, "finished": 500, "seconds": 0.6857646470000418}
+{"worker": 1, "finished": 750, "seconds": 0.6963256450001154}
+{"worker": 1, "finished": 1000, "seconds": 0.7051126149999618}
+{"worker": 1, "n": 1000, "counts": {"live accepted": 900, "revoked 403 AGENT_CREDENTIAL_REVOKED": 100}, "seconds": 0.7051273270001275, "peak": 4, "peak_kib": 39204, "service_ms": [1.6804400002001785, 7.095061999962127, 11.729730000070049]}
+{"worker": 0, "finished": 250, "seconds": 0.8106125019999126}
+{"worker": 0, "finished": 500, "seconds": 0.8259605830000964}
+{"worker": 0, "finished": 750, "seconds": 0.8392108250000092}
+{"worker": 0, "finished": 1000, "seconds": 0.8510134529999505}
+{"worker": 0, "n": 1000, "counts": {"live accepted": 900, "revoked 403 AGENT_CREDENTIAL_REVOKED": 100}, "seconds": 0.8510441280000123, "peak": 4, "peak_kib": 39100, "service_ms": [2.0537129998956516, 7.545769999978802, 10.466058000019984]}
+{"total": 2000, "elapsed": 0.8554162170000836, "rate": 2338.043118955511, "counts": {"live accepted": 1800, "revoked 403 AGENT_CREDENTIAL_REVOKED": 200}}
+{"global_registry": 2000, "load_s": 0.07463565500006553, "peak_kib": 71920}
+{"gateways": 5, "distinct_keys": 40, "statuses": {"403": 20, "200": 180}}
+{"gateways": 3, "distinct_keys": 40, "statuses": {"403": 12, "200": 108}}
+{"verified_chains": 5, "audit": {"pre_actuation": 288, "actuation_result": 288}}
