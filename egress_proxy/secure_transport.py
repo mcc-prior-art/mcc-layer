@@ -72,6 +72,21 @@ def build_ssl_context(*, ca_file: Optional[str] = None, capath: Optional[str] = 
     return ctx
 
 
+def shared_ssl_context(*, ca_file: Optional[str] = None,
+                       minimum_tls: ssl.TLSVersion = ssl.TLSVersion.TLSv1_2) -> ssl.SSLContext:
+    """``build_ssl_context`` without per-request material, kept while the root
+    certificates on disk are unchanged. Never holds a client identity."""
+    from mcc_core.client_tls import cached_context
+
+    if ca_file:
+        paths = (ca_file,)
+    else:
+        system = ssl.get_default_verify_paths()
+        paths = (system.cafile, system.capath)
+    return cached_context(("egress", ca_file, minimum_tls), paths,
+                          lambda: build_ssl_context(ca_file=ca_file, minimum_tls=minimum_tls))
+
+
 def _load_client_identity(ctx: ssl.SSLContext, cert_pem: bytes, key_pem: bytes) -> None:
     """Load a client cert/key into the context via short-lived 0600 temp files,
     removed immediately after load (on success and failure)."""
@@ -155,7 +170,7 @@ def build_pinned_transport(*, pinned_ip: str, approved_ips: Iterable[str],
         ssl_context=ssl_context,
         network_backend=PinnedBackend(pinned_ip, approved_ips, capture),
         retries=0, http1=True, http2=False)
-    transport = httpx.AsyncHTTPTransport()
+    transport = httpx.AsyncHTTPTransport(verify=ssl_context)
     transport._pool = pool  # inject the pinned pool (stable in httpx 1.x/0.28)
     return transport
 

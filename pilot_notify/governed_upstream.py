@@ -42,6 +42,7 @@ def receipt_verifying_upstream(base: str, *, timeout: float = 10.0) -> Upstream:
     import httpx
 
     from mcc_core.action_name import action_endpoint_url
+    from mcc_core.client_tls import httpx_client_context
 
     base = base.rstrip("/")
 
@@ -50,7 +51,7 @@ def receipt_verifying_upstream(base: str, *, timeout: float = 10.0) -> Upstream:
         # raised BEFORE any connection -- never stripped or encoded.
         url = action_endpoint_url(base, action)
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(timeout=timeout, verify=httpx_client_context()) as client:
                 resp = await client.post(url, json=payload)
         except httpx.HTTPError as exc:  # transport failure -> not executed
             raise UpstreamReceiptError(

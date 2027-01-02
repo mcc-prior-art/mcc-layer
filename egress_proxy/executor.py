@@ -49,6 +49,7 @@ from .secure_transport import (
     RedirectError,
     build_pinned_transport,
     build_ssl_context,
+    shared_ssl_context,
     same_origin,
     strip_cross_origin_headers,
     tls_info,
@@ -348,10 +349,15 @@ class HTTPEgressExecutor(VerifiesAuthorization):
         hopc = hopc or {}
         capture: Dict[str, Any] = {}
         try:
-            ssl_context = build_ssl_context(
-                ca_file=self.tls_ca_file if not hopc.get("ca_data") else None,
-                ca_data=hopc.get("ca_data"), client_cert_pem=hopc.get("client_cert"),
-                client_key_pem=hopc.get("client_key"), minimum_tls=self.tls_min_version)
+            if any(hopc.get(k) is not None for k in ("ca_data", "client_cert", "client_key")):
+                # Governed material: resolved for this hop, in a context of its own.
+                ssl_context = build_ssl_context(
+                    ca_file=self.tls_ca_file if not hopc.get("ca_data") else None,
+                    ca_data=hopc.get("ca_data"), client_cert_pem=hopc.get("client_cert"),
+                    client_key_pem=hopc.get("client_key"), minimum_tls=self.tls_min_version)
+            else:
+                ssl_context = shared_ssl_context(
+                    ca_file=self.tls_ca_file, minimum_tls=self.tls_min_version)
         except ssl.SSLError:
             # Bad client identity / CA material -> fail closed before any network.
             raise CredentialError("client identity / CA bundle material invalid; fail-closed") from None

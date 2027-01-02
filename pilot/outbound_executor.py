@@ -71,13 +71,14 @@ class OutboundHTTPExecutor(VerifiesAuthorization):
         authorized_payload = copy.deepcopy(authorized_payload)
         await self._require_authorization(authorization, action=action, payload=authorized_payload)
         from mcc_core.action_name import action_endpoint_url
+        from mcc_core.client_tls import httpx_client_context
 
         # R4: the action is one validated path segment. ActionNameError is
         # raised before any connection. A leading "/" used to be silently
         # stripped (sanitizing the signed action into a different string);
         # it is now rejected.
         url = action_endpoint_url(self.base_url, action)
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.timeout, verify=httpx_client_context()) as client:
             resp = await client.post(
                 url, json=authorized_payload,
                 headers={self.identity_header: str(authorization.get("subject", ""))})
