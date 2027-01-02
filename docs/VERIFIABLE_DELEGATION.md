@@ -110,6 +110,54 @@ The reservation is made through `EnforcementCoordinator`'s existing
 primitive PR #122 proved atomic under concurrent, cross-instance load. No new
 accounting code path was introduced for this feature.
 
+### Owner-scope budget (F6)
+
+A per-delegation counter alone lets one owner multiply the limit: two
+delegations of 500 each move 1000, and so do two recipients who each hold
+one and act together. Since F6 the operator configures a cumulative limit
+per (tenant, owner, purpose, currency) in
+`MCC_DELEGATION_OWNER_BUDGETS_CONFIG`. It is shared by every delegation of
+that owner, and a delegation cannot raise it:
+
+```json
+{"owner_budgets": [
+  {"tenant_id": "t1", "owner_id": "*", "purpose": "invoice-payment",
+   "currency": "EUR", "max_amount": 5000, "window_seconds": 2592000}]}
+```
+
+- `owner_id: "*"` gives **each** owner its own budget of that size.
+- An exact `owner_id` entry takes precedence over `"*"`.
+- The file is loaded strictly: exact fields, positive finite amount,
+  positive integer window, no duplicates.
+- Once the file is set, a delegation with no matching entry is refused
+  (`OWNER_BUDGET_UNDEFINED`), never unlimited.
+- In enforcement mode with delegation enabled, the file is required.
+
+**How the reservation works:**
+
+- The amount is reserved first against the delegation's own counter, then
+  against the owner budget.
+- If the owner budget refuses, the delegation reservation is released.
+- Both reservations are released on a pre-dispatch `BLOCKED`, and both are
+  kept on `EXECUTION_FAILED`/`UNKNOWN`.
+- Both use the same `VelocityRegistry` (Redis in multi-instance
+  deployments). Tested with two service instances on one real Redis under
+  concurrent load (`tests/test_f6_owner_scope_budgets.py`).
+
+**Known limitation:** the window is fixed per entry, not tied to any
+delegation's validity. Spend older than `window_seconds` stops counting,
+so the operator chooses the window the limit is meant to cover.
+
+### Recipient binding (F6)
+
+`execute_with_delegation(agent=)` takes the authenticated agent and applies
+the same strict identity check as the mandate routes. The agent must be the
+`actor`, in the delegation's tenant, and the delegation's `subject` must be
+that actor. An omitted agent, another principal, or another tenant is
+refused before verification, reservation or token issuance. Before F6 the
+`actor` was taken from the caller, so a copy of another agent's delegation
+could be used in that agent's name.
+
 ## Binding the authority to the decision token and execution
 
 `GovernanceService.execute_with_delegation(...)`:
