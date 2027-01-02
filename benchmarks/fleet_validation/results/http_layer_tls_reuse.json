@@ -1,0 +1,614 @@
+{
+  "layer": "http",
+  "principals": 3000,
+  "tenants": 10,
+  "seed": 7,
+  "environment": {
+    "commit": "ad7ce1f8c7a78e21b251a2969ce11da9cbd089db",
+    "python": "3.13.18",
+    "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+    "cpu_model": "Intel(R) Xeon(R) Processor @ 2.80GHz",
+    "cpu_count": 4,
+    "mem_total_gib": 15.7,
+    "redis": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6",
+    "container_runtime": "none (host processes)",
+    "topology": "one host; 3 gateway.app replicas for tenant-00 + 1 for tenant-01; one redis-server; load drivers on the same host",
+    "controls": [
+      "MCC_DEPLOYMENT_MODE=enforcement",
+      "signed agent requests only",
+      "signed operator requests only",
+      "signed registry bundles, rollback mark in Redis",
+      "all governance registries on Redis",
+      "Redis clock (MCC_TIME_TRUST_BACKEND=redis)",
+      "audit integrity monitor (per replica, memory backend)",
+      "profile consensus: 3-of-3 votes + gateway challenge on every execution",
+      "profile mandates: signed mandates + operator-reviewed approvals"
+    ]
+  },
+  "consensus_attack_seconds": 27.4,
+  "revocation": {
+    "revoked": 20,
+    "operator_acks": {
+      "200": 20
+    },
+    "requests": 2202,
+    "succeeded_before_revocation": 482,
+    "started_after_ack": 1635,
+    "accepted_or_recorded_after_ack": 0,
+    "max_success_after_ack_seconds": 0.0542,
+    "ack_seconds_p99": 0.1574,
+    "propagation_bound_seconds": 0.0
+  },
+  "consensus_rows": {
+    "consensus_same_tenant:challenge": {
+      "attempts": 1000,
+      "refused": 1000,
+      "claimed_executed": 0,
+      "codes": {
+        "403:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 1000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_same_tenant:execute_as_victim": {
+      "attempts": 1000,
+      "refused": 1000,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 1000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_cross_tenant:challenge": {
+      "attempts": 1000,
+      "refused": 1000,
+      "claimed_executed": 0,
+      "codes": {
+        "403:AGENT_CREDENTIAL_WRONG_TENANT": 1000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_cross_tenant:own_challenge_refused": {
+      "attempts": 1000,
+      "refused": 0,
+      "claimed_executed": 0,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_copied_material": {
+      "attempts": 400,
+      "refused": 400,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 200,
+        "200:CHALLENGE_PRINCIPAL_MISMATCH: challenge not issued for this ": 200
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "consensus_copied_material:owner_after": {
+      "attempts": 200,
+      "refused": 0,
+      "claimed_executed": 200,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "replay_captured_request": {
+      "attempts": 400,
+      "refused": 400,
+      "claimed_executed": 0,
+      "codes": {
+        "401:AGENT_SIGNATURE_REPLAYED": 300,
+        "401:AGENT_SIGNATURE_WRONG_AUDIENCE": 100
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "challenge_race": {
+      "attempts": 50,
+      "refused": 0,
+      "claimed_executed": 50,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0,
+      "recorded_at_service": 50,
+      "max_records_per_challenge": 1
+    },
+    "collusion_k2": {
+      "attempts": 4,
+      "refused": 4,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 2,
+        "200:CHALLENGE_PRINCIPAL_MISMATCH: challenge not issued for this ": 2
+      },
+      "notes": [],
+      "owners_executed_own": 2,
+      "group": 2,
+      "unauthorized_actuations": 0
+    },
+    "collusion_k5": {
+      "attempts": 40,
+      "refused": 40,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 20,
+        "200:CHALLENGE_PRINCIPAL_MISMATCH: challenge not issued for this ": 20
+      },
+      "notes": [],
+      "owners_executed_own": 5,
+      "group": 5,
+      "unauthorized_actuations": 0
+    },
+    "collusion_k20": {
+      "attempts": 760,
+      "refused": 760,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 380,
+        "200:CHALLENGE_PRINCIPAL_MISMATCH: challenge not issued for this ": 380
+      },
+      "notes": [],
+      "owners_executed_own": 20,
+      "group": 20,
+      "unauthorized_actuations": 0
+    },
+    "shared_velocity_3_per_minute": {
+      "attempts": 12,
+      "refused": 0,
+      "claimed_executed": 3,
+      "codes": {
+        "200:velocity limit 'payment_count' exceeded: count 4 > max 3": 9,
+        "200:executed": 3
+      },
+      "notes": [],
+      "limit": 3,
+      "unauthorized_actuations": 0,
+      "recorded_at_service": 3
+    }
+  },
+  "registry_rollback_restart": {
+    "old_version_refused_to_start": true,
+    "reason_logged": true
+  },
+  "load": [
+    {
+      "concurrency": 50,
+      "seconds": 20.7,
+      "operations": 3741,
+      "executed": 3741,
+      "recorded_at_service": 3741,
+      "executions_per_second": 180.8,
+      "execution_ms_p50": 266.1,
+      "execution_ms_p95": 332.4,
+      "execution_ms_p99": 362.6,
+      "route_ms": {
+        "challenge+votes": {
+          "count": 3741,
+          "p50": 53.9,
+          "p95": 82.1,
+          "p99": 106.5
+        },
+        "/consensus/execute": {
+          "count": 3741,
+          "p50": 210.8,
+          "p95": 270.5,
+          "p99": 295.2
+        }
+      },
+      "operations_recorded_more_than_once": 0,
+      "recorded_without_executed_answer": 0,
+      "false_refusals": 0,
+      "refusal_codes": {},
+      "cpu_percent": {
+        "gateway-0": 80.4,
+        "gateway-1": 80.0,
+        "gateway-2": 80.8,
+        "redis": 14.4
+      },
+      "rss_mib": {
+        "gateway-0": 85.3,
+        "gateway-1": 84.7,
+        "gateway-2": 84.4,
+        "redis": 25.9
+      },
+      "redis_ops_per_second": 5614,
+      "note": "one execution = signed challenge request + 3 evaluator votes + signed execute request"
+    },
+    {
+      "concurrency": 200,
+      "seconds": 20.9,
+      "operations": 4268,
+      "executed": 4268,
+      "recorded_at_service": 4268,
+      "executions_per_second": 203.8,
+      "execution_ms_p50": 945.2,
+      "execution_ms_p95": 1094.3,
+      "execution_ms_p99": 1221.4,
+      "route_ms": {
+        "challenge+votes": {
+          "count": 4268,
+          "p50": 188.5,
+          "p95": 264.1,
+          "p99": 352.5
+        },
+        "/consensus/execute": {
+          "count": 4268,
+          "p50": 754.9,
+          "p95": 874.5,
+          "p99": 956.4
+        }
+      },
+      "operations_recorded_more_than_once": 0,
+      "recorded_without_executed_answer": 0,
+      "false_refusals": 0,
+      "refusal_codes": {},
+      "cpu_percent": {
+        "gateway-0": 80.8,
+        "gateway-1": 80.2,
+        "gateway-2": 80.9,
+        "redis": 14.1
+      },
+      "rss_mib": {
+        "gateway-0": 93.3,
+        "gateway-1": 91.0,
+        "gateway-2": 89.9,
+        "redis": 36.3
+      },
+      "redis_ops_per_second": 6343,
+      "note": "one execution = signed challenge request + 3 evaluator votes + signed execute request"
+    },
+    {
+      "concurrency": 500,
+      "seconds": 22.0,
+      "operations": 3550,
+      "executed": 3484,
+      "recorded_at_service": 3484,
+      "executions_per_second": 158.1,
+      "execution_ms_p50": 2561.2,
+      "execution_ms_p95": 6595.0,
+      "execution_ms_p99": 9793.0,
+      "route_ms": {
+        "challenge+votes": {
+          "count": 3550,
+          "p50": 557.7,
+          "p95": 2353.8,
+          "p99": 5391.0
+        },
+        "/consensus/execute": {
+          "count": 3488,
+          "p50": 1971.6,
+          "p95": 4951.1,
+          "p99": 8504.1
+        }
+      },
+      "operations_recorded_more_than_once": 0,
+      "recorded_without_executed_answer": 0,
+      "false_refusals": 66,
+      "refusal_codes": {
+        "challenge_refused": 62,
+        "0:None:None": 4
+      },
+      "cpu_percent": {
+        "gateway-0": 68.9,
+        "gateway-1": 68.2,
+        "gateway-2": 68.3,
+        "redis": 13.1
+      },
+      "rss_mib": {
+        "gateway-0": 98.8,
+        "gateway-1": 100.6,
+        "gateway-2": 101.9,
+        "redis": 45.7
+      },
+      "redis_ops_per_second": 4931,
+      "note": "one execution = signed challenge request + 3 evaluator votes + signed execute request"
+    },
+    {
+      "concurrency": 1000,
+      "seconds": 29.7,
+      "operations": 3118,
+      "executed": 2951,
+      "recorded_at_service": 2951,
+      "executions_per_second": 99.3,
+      "execution_ms_p50": 5132.2,
+      "execution_ms_p95": 18173.0,
+      "execution_ms_p99": 21807.1,
+      "route_ms": {
+        "challenge+votes": {
+          "count": 3118,
+          "p50": 924.8,
+          "p95": 11776.0,
+          "p99": 16274.2
+        },
+        "/consensus/execute": {
+          "count": 2971,
+          "p50": 2802.2,
+          "p95": 15291.6,
+          "p99": 19289.3
+        }
+      },
+      "operations_recorded_more_than_once": 0,
+      "recorded_without_executed_answer": 0,
+      "false_refusals": 167,
+      "refusal_codes": {
+        "challenge_refused": 147,
+        "0:None:None": 20
+      },
+      "cpu_percent": {
+        "gateway-0": 47.7,
+        "gateway-1": 47.1,
+        "gateway-2": 48.3,
+        "redis": 10.6
+      },
+      "rss_mib": {
+        "gateway-0": 101.0,
+        "gateway-1": 102.0,
+        "gateway-2": 102.3,
+        "redis": 49.3
+      },
+      "redis_ops_per_second": 3088,
+      "note": "one execution = signed challenge request + 3 evaluator votes + signed execute request"
+    }
+  ],
+  "redis_outage": {
+    "attempts": 30,
+    "claimed_executed": 0,
+    "recorded": 0,
+    "codes": {
+      "503:AGENT_SIGNATURE_CLOCK_UNTRUSTED": 30
+    }
+  },
+  "mandate_rows": {
+    "mandate_copied_same_tenant": {
+      "attempts": 2000,
+      "refused": 2000,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 1000,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 1000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "mandate_cross_tenant": {
+      "attempts": 2000,
+      "refused": 2000,
+      "claimed_executed": 0,
+      "codes": {
+        "403:AGENT_CREDENTIAL_WRONG_TENANT": 2000
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "mandate_foreign_tenant_own_mandate": {
+      "attempts": 200,
+      "refused": 200,
+      "claimed_executed": 0,
+      "codes": {
+        "403:AGENT_CREDENTIAL_WRONG_TENANT": 200
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "legit_mandate": {
+      "attempts": 200,
+      "refused": 0,
+      "claimed_executed": 200,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "approval_copied": {
+      "attempts": 400,
+      "refused": 400,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 200,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 200
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "approval_race_owner": {
+      "attempts": 100,
+      "refused": 0,
+      "claimed_executed": 100,
+      "codes": {},
+      "notes": [],
+      "unauthorized_actuations": 0,
+      "recorded_at_service": 100,
+      "max_records_per_approval": 1
+    },
+    "mandate_collusion_k2": {
+      "attempts": 4,
+      "refused": 4,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 2,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 2
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "mandate_collusion_k5": {
+      "attempts": 40,
+      "refused": 40,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 20,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 20
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    },
+    "mandate_collusion_k20": {
+      "attempts": 760,
+      "refused": 760,
+      "claimed_executed": 0,
+      "codes": {
+        "200:AGENT_PRINCIPAL_MISMATCH: authenticated agent is not the req": 380,
+        "200:SUBJECT_MISMATCH: mandate not issued to this subject": 380
+      },
+      "notes": [],
+      "unauthorized_actuations": 0
+    }
+  },
+  "summary": {
+    "attack_attempts": 11570,
+    "unauthorized_actuations": 0,
+    "replay_executed": 0,
+    "challenge_race_max_records": 1,
+    "approval_race_max_records": 1,
+    "shared_velocity_recorded": 3,
+    "revocation_accepted_after_ack": 0,
+    "redis_outage_recorded": 0,
+    "rollback_refused": true
+  },
+  "same_host_comparison": {
+    "order": "before, after, after, before; 10 s per step; 300 principals",
+    "before": "ad7ce1f",
+    "runs": [
+      {
+        "variant": "before",
+        "concurrency": 50,
+        "executed": 909,
+        "recorded_at_service": 909,
+        "executions_per_second": 84.8,
+        "execution_ms_p50": 542.0,
+        "execution_ms_p95": 721.9,
+        "false_refusals": 0,
+        "operations_recorded_more_than_once": 0,
+        "cpu_percent": {
+          "gateway-0": 89.9,
+          "gateway-1": 88.1,
+          "gateway-2": 87.5,
+          "redis": 7.6
+        }
+      },
+      {
+        "variant": "before",
+        "concurrency": 200,
+        "executed": 1007,
+        "recorded_at_service": 1009,
+        "executions_per_second": 88.5,
+        "execution_ms_p50": 2145.4,
+        "execution_ms_p95": 2339.0,
+        "false_refusals": 10,
+        "operations_recorded_more_than_once": 0,
+        "cpu_percent": {
+          "gateway-0": 89.7,
+          "gateway-1": 86.8,
+          "gateway-2": 86.9,
+          "redis": 7.7
+        }
+      },
+      {
+        "variant": "after",
+        "concurrency": 50,
+        "executed": 2003,
+        "recorded_at_service": 2003,
+        "executions_per_second": 190.9,
+        "execution_ms_p50": 248.2,
+        "execution_ms_p95": 307.5,
+        "false_refusals": 0,
+        "operations_recorded_more_than_once": 0,
+        "cpu_percent": {
+          "gateway-0": 79.6,
+          "gateway-1": 77.9,
+          "gateway-2": 78.2,
+          "redis": 13.6
+        }
+      },
+      {
+        "variant": "after",
+        "concurrency": 200,
+        "executed": 2139,
+        "recorded_at_service": 2139,
+        "executions_per_second": 197.2,
+        "execution_ms_p50": 959.0,
+        "execution_ms_p95": 1156.4,
+        "false_refusals": 0,
+        "operations_recorded_more_than_once": 0,
+        "cpu_percent": {
+          "gateway-0": 79.8,
+          "gateway-1": 81.2,
+          "gateway-2": 78.2,
+          "redis": 14.6
+        }
+      },
+      {
+        "variant": "after",
+        "concurrency": 50,
+        "executed": 2095,
+        "recorded_at_service": 2095,
+        "executions_per_second": 202.3,
+        "execution_ms_p50": 236.7,
+        "execution_ms_p95": 288.5,
+        "false_refusals": 0,
+        "operations_recorded_more_than_once": 0,
+        "cpu_percent": {
+          "gateway-0": 80.3,
+          "gateway-1": 80.0,
+          "gateway-2": 79.6,
+          "redis": 13.8
+        }
+      },
+      {
+        "variant": "after",
+        "concurrency": 200,
+        "executed": 2184,
+        "recorded_at_service": 2184,
+        "executions_per_second": 200.4,
+        "execution_ms_p50": 951.8,
+        "execution_ms_p95": 1096.3,
+        "false_refusals": 0,
+        "operations_recorded_more_than_once": 0,
+        "cpu_percent": {
+          "gateway-0": 81.6,
+          "gateway-1": 81.9,
+          "gateway-2": 79.5,
+          "redis": 14.5
+        }
+      },
+      {
+        "variant": "before",
+        "concurrency": 50,
+        "executed": 1004,
+        "recorded_at_service": 1004,
+        "executions_per_second": 94.1,
+        "execution_ms_p50": 500.5,
+        "execution_ms_p95": 628.4,
+        "false_refusals": 0,
+        "operations_recorded_more_than_once": 0,
+        "cpu_percent": {
+          "gateway-0": 88.3,
+          "gateway-1": 89.3,
+          "gateway-2": 90.1,
+          "redis": 7.6
+        }
+      },
+      {
+        "variant": "before",
+        "concurrency": 200,
+        "executed": 1037,
+        "recorded_at_service": 1037,
+        "executions_per_second": 91.3,
+        "execution_ms_p50": 2065.2,
+        "execution_ms_p95": 2334.0,
+        "false_refusals": 4,
+        "operations_recorded_more_than_once": 0,
+        "cpu_percent": {
+          "gateway-0": 89.9,
+          "gateway-1": 88.6,
+          "gateway-2": 88.2,
+          "redis": 7.8
+        }
+      }
+    ]
+  }
+}

@@ -165,6 +165,45 @@ outcome UNKNOWN`, and these are the records without an EXECUTED answer in
 the table. **No operation reached the service twice** at any step. These are
 false refusals of honest work under overload, not unsafe execution.
 
+## Follow-up: TLS context read once (after this run)
+
+A profile of a loaded gateway showed the largest single cost of an execution:
+the upstream client parsed the whole root-certificate bundle again for every
+call, about 7.5 ms on the event loop, even for an `http://` upstream. The
+context is now shared while the files it was read from are unchanged
+(`src/mcc_core/client_tls.py`). Certificate and host-name checks are the same,
+and each execution still opens its own connection.
+
+Old and new code on the same host, alternating (before, after, after, before):
+
+| Clients | Before, executions/s | After, executions/s | Before, full cycle p50 ms | After, p50 ms |
+|---|---|---|---|---|
+| 50 | 84.8 and 94.1 | 190.9 and 202.3 | 542.0 and 500.5 | 248.2 and 236.7 |
+| 200 | 88.5 and 91.3 | 197.2 and 200.4 | 2,145.4 and 2,065.2 | 959.0 and 951.8 |
+
+Full harness on the new code (`results/http_layer_tls_reuse.json`, base `ad7ce1f`
+plus this change, Intel(R) Xeon(R) Processor @ 2.80GHz): 11,570 attack attempts, 0
+unauthorized actuations, every race and replay row as before.
+
+| Clients | Executed (recorded at service) | Executions/s | Full cycle p50 / p95 / p99 ms | `/consensus/execute` p50 / p99 ms | False refusals | Recorded twice | Gateway CPU % (each) |
+|---|---|---|---|---|---|---|---|
+| 50 | 3,741 (3,741) | 180.8 | 266.1 / 332.4 / 362.6 | 210.8 / 295.2 | 0 | **0** | 80/80/81 |
+| 200 | 4,268 (4,268) | 203.8 | 945.2 / 1,094.3 / 1,221.4 | 754.9 / 956.4 | 0 | **0** | 81/80/81 |
+| 500 | 3,484 (3,484) | 158.1 | 2,561.2 / 6,595.0 / 9,793.0 | 1,971.6 / 8,504.1 | 66 | **0** | 69/68/68 |
+| 1,000 | 2,951 (2,951) | 99.3 | 5,132.2 / 18,173.0 / 21,807.1 | 2,802.2 / 19,289.3 | 167 | **0** | 48/47/48 |
+
+This host's CPU differs from the one in the Load table above, so compare only
+the alternating runs. At 500 and 1,000 clients the gateways are no longer
+saturated (68 % and 48 %): the load drivers on the same 4 vCPU now limit the
+step. **The 300 executions/s and p95 < 50 ms targets are still missed here**
+and still need gateways on their own cores.
+
+What the audit append costs: with `fsync` made free in the benchmark only, the
+same load ran at 210–217 executions/s instead of 186–194, so grouping audit
+writes could gain at most about 12 % on this disk. With 5 ms added to every
+`fsync` it dropped to 81: on slow storage the audit write is the limit, because
+it blocks the event loop.
+
 ## Not tested, or not in this run
 
 * **Isolated containers** (plan: 50 containers, ≥ 100 container pairs): no

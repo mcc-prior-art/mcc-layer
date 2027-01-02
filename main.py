@@ -71,6 +71,7 @@ from mcc_core import (
     redis_client_from_env,
 )
 from mcc_core import redis_keys
+from mcc_core.client_tls import httpx_client_context
 from mcc_core.audit_integrity import integrity_refusal, required_integrity_monitor
 from mcc_core.trusted_time import trusted_time_source_from_env
 from mcc_core.deployment_mode import (
@@ -372,7 +373,8 @@ class OPAAdapter:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with httpx.AsyncClient(timeout=self.timeout_seconds,
+                                         verify=httpx_client_context()) as client:
                 response = await client.post(url, json=payload)
                 response.raise_for_status()
                 data = response.json()
@@ -1184,7 +1186,7 @@ async def health():
     opa_status = "disabled"
     if settings.use_opa:
         try:
-            async with httpx.AsyncClient(timeout=0.75) as client:
+            async with httpx.AsyncClient(timeout=0.75, verify=httpx_client_context()) as client:
                 r = await client.get(f"{settings.opa_url.rstrip('/')}/health")
                 opa_status = "ok" if r.status_code == 200 else f"error:{r.status_code}"
         except Exception:

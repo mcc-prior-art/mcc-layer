@@ -67,6 +67,9 @@ The executor builds a strict client context (`build_ssl_context`):
   (system store, or a configured CA bundle for deterministic tests);
 - hostname verification (`check_hostname = True`) with correct SNI;
 - TLS 1.2 minimum (configurable to 1.3).
+- root certificates are read once and again whenever their file changes, not on
+  every request (`shared_ssl_context`). A hop with a governed CA or client
+  identity always gets a context of its own.
 
 Rejected: expired, self-signed, untrusted-CA, and wrong-host certificates, and any
 attempt to disable verification. `verify=False`, `CERT_NONE`, and TLS-warning

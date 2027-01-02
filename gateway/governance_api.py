@@ -621,13 +621,14 @@ def _httpx_upstream(base: str, timeout: float = 10.0):
     import httpx
 
     from mcc_core.action_name import action_endpoint_url
+    from mcc_core.client_tls import httpx_client_context
 
     async def upstream(action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         # R4: the action is one validated path segment; ActionNameError is
         # raised BEFORE any connection (GovernanceService rejects such an
         # action earlier still -- this is the sink's own defense).
         url = action_endpoint_url(base, action)
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(timeout=timeout, verify=httpx_client_context()) as client:
             resp = await client.post(url, json=payload)
             try:
                 body = resp.json()
