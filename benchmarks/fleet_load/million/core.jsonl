@@ -1,0 +1,199 @@
+{"worker": 5, "ready": 62500, "preflight": 6250, "setup_s": 7.762248347999957}
+{"worker": 4, "ready": 62500, "preflight": 6250, "setup_s": 8.158567378999805}
+{"worker": 7, "ready": 62500, "preflight": 6250, "setup_s": 11.860017621999987}
+{"worker": 10, "ready": 62500, "preflight": 6250, "setup_s": 12.265877819999787}
+{"worker": 3, "ready": 62500, "preflight": 6250, "setup_s": 13.20856439399995}
+{"worker": 1, "ready": 62500, "preflight": 6250, "setup_s": 13.242359430000079}
+{"worker": 9, "ready": 62500, "preflight": 6250, "setup_s": 13.301637421000123}
+{"worker": 2, "ready": 62500, "preflight": 6250, "setup_s": 13.316240622999885}
+{"worker": 6, "ready": 62500, "preflight": 6250, "setup_s": 13.322463389000177}
+{"worker": 0, "ready": 62500, "preflight": 6250, "setup_s": 13.33159552899997}
+{"worker": 8, "ready": 62500, "preflight": 6250, "setup_s": 13.500059921999991}
+{"worker": 13, "ready": 62500, "preflight": 6250, "setup_s": 13.557587701999864}
+{"worker": 11, "ready": 62500, "preflight": 6250, "setup_s": 13.836985458000072}
+{"worker": 12, "ready": 62500, "preflight": 6250, "setup_s": 13.90332396100007}
+{"worker": 14, "ready": 62500, "preflight": 6250, "setup_s": 13.907591996999827}
+{"worker": 15, "ready": 62500, "preflight": 6250, "setup_s": 14.05840919000002}
+{"all_ready": 1000000, "shards": 16, "limit": 64}
+{"acknowledged": 100000, "seconds": 6.112669393000033}
+{"worker": 1, "completed": 10000, "seconds": 42.78958585400005}
+{"worker": 8, "completed": 10000, "seconds": 43.438664143000096}
+{"worker": 11, "completed": 10000, "seconds": 43.70014667600003}
+{"worker": 9, "completed": 10000, "seconds": 44.20826996599999}
+{"worker": 5, "completed": 10000, "seconds": 44.24146508199988}
+{"worker": 15, "completed": 10000, "seconds": 44.24205893399994}
+{"worker": 12, "completed": 10000, "seconds": 44.26368452099996}
+{"worker": 13, "completed": 10000, "seconds": 44.3498005460001}
+{"worker": 7, "completed": 10000, "seconds": 44.60500467099996}
+{"worker": 3, "completed": 10000, "seconds": 44.626012071000105}
+{"worker": 6, "completed": 10000, "seconds": 44.725240374999885}
+{"worker": 10, "completed": 10000, "seconds": 44.81526932499992}
+{"worker": 14, "completed": 10000, "seconds": 44.90520475500011}
+{"worker": 0, "completed": 10000, "seconds": 44.922688747000166}
+{"worker": 2, "completed": 10000, "seconds": 44.95915821099993}
+{"worker": 4, "completed": 10000, "seconds": 44.9673591159999}
+{"worker": 1, "completed": 20000, "seconds": 92.20235673699995}
+{"worker": 8, "completed": 20000, "seconds": 93.23471572400013}
+{"worker": 11, "completed": 20000, "seconds": 93.61406589699982}
+{"worker": 13, "completed": 20000, "seconds": 93.98536306400001}
+{"worker": 12, "completed": 20000, "seconds": 94.23047883499999}
+{"worker": 9, "completed": 20000, "seconds": 94.59763147800004}
+{"worker": 3, "completed": 20000, "seconds": 94.58949672200015}
+{"worker": 6, "completed": 20000, "seconds": 94.73131937799985}
+{"worker": 15, "completed": 20000, "seconds": 94.8022381809999}
+{"worker": 5, "completed": 20000, "seconds": 94.83179071099994}
+{"worker": 0, "completed": 20000, "seconds": 94.85209840100015}
+{"worker": 7, "completed": 20000, "seconds": 95.05863280300014}
+{"worker": 2, "completed": 20000, "seconds": 95.08993798899996}
+{"worker": 14, "completed": 20000, "seconds": 95.31739548900009}
+{"worker": 10, "completed": 20000, "seconds": 95.35504832899983}
+{"worker": 4, "completed": 20000, "seconds": 95.40986033199988}
+{"worker": 1, "completed": 30000, "seconds": 141.1494562979999}
+{"worker": 8, "completed": 30000, "seconds": 141.80398989600008}
+{"worker": 11, "completed": 30000, "seconds": 143.27812158400002}
+{"worker": 13, "completed": 30000, "seconds": 143.3180774289999}
+{"worker": 12, "completed": 30000, "seconds": 143.3814177060001}
+{"worker": 0, "completed": 30000, "seconds": 143.72131563100015}
+{"worker": 9, "completed": 30000, "seconds": 144.12953948300014}
+{"worker": 6, "completed": 30000, "seconds": 144.339636338}
+{"worker": 5, "completed": 30000, "seconds": 144.62049410999998}
+{"worker": 4, "completed": 30000, "seconds": 144.6399627599999}
+{"worker": 14, "completed": 30000, "seconds": 144.95595835500012}
+{"worker": 10, "completed": 30000, "seconds": 145.06573697399995}
+{"worker": 3, "completed": 30000, "seconds": 145.07335605900016}
+{"worker": 15, "completed": 30000, "seconds": 145.58749528599992}
+{"worker": 2, "completed": 30000, "seconds": 145.59272914899998}
+{"worker": 7, "completed": 30000, "seconds": 145.93722361100004}
+{"worker": 8, "completed": 40000, "seconds": 189.99977997099995}
+{"worker": 1, "completed": 40000, "seconds": 190.32491733000006}
+{"worker": 12, "completed": 40000, "seconds": 190.85565660700013}
+{"worker": 13, "completed": 40000, "seconds": 191.60321712099994}
+{"worker": 10, "completed": 40000, "seconds": 191.76219145699997}
+{"worker": 11, "completed": 40000, "seconds": 191.790481924}
+{"worker": 0, "completed": 40000, "seconds": 191.9903438030001}
+{"worker": 9, "completed": 40000, "seconds": 192.13715187399998}
+{"worker": 6, "completed": 40000, "seconds": 192.30346204099988}
+{"worker": 5, "completed": 40000, "seconds": 192.6850677299999}
+{"worker": 14, "completed": 40000, "seconds": 192.71533680100015}
+{"worker": 4, "completed": 40000, "seconds": 192.7567038289999}
+{"worker": 15, "completed": 40000, "seconds": 192.89394689999995}
+{"worker": 3, "completed": 40000, "seconds": 192.92756082899996}
+{"worker": 7, "completed": 40000, "seconds": 193.6396067180001}
+{"worker": 2, "completed": 40000, "seconds": 194.3315257229999}
+{"worker": 8, "completed": 50000, "seconds": 235.50689917599993}
+{"worker": 12, "completed": 50000, "seconds": 235.69685829000014}
+{"worker": 1, "completed": 50000, "seconds": 235.82440619499994}
+{"worker": 13, "completed": 50000, "seconds": 236.70141630800003}
+{"worker": 10, "completed": 50000, "seconds": 236.74047431500003}
+{"worker": 11, "completed": 50000, "seconds": 236.94615935000002}
+{"worker": 0, "completed": 50000, "seconds": 237.09480853500008}
+{"worker": 9, "completed": 50000, "seconds": 237.4980998850001}
+{"worker": 6, "completed": 50000, "seconds": 237.657305554}
+{"worker": 3, "completed": 50000, "seconds": 237.98766380300003}
+{"worker": 5, "completed": 50000, "seconds": 238.0801558589999}
+{"worker": 4, "completed": 50000, "seconds": 238.77978464099988}
+{"worker": 14, "completed": 50000, "seconds": 238.80095305700002}
+{"worker": 15, "completed": 50000, "seconds": 238.83439148399998}
+{"worker": 7, "completed": 50000, "seconds": 238.89638916600006}
+{"worker": 2, "completed": 50000, "seconds": 239.98397309899997}
+{"worker": 8, "finished": 15625, "seconds": 264.8434272720001}
+{"worker": 12, "finished": 15625, "seconds": 265.0471544700001}
+{"worker": 1, "finished": 15625, "seconds": 265.2085317420001}
+{"worker": 8, "finished": 31250, "seconds": 265.73770109299994}
+{"worker": 12, "finished": 31250, "seconds": 265.975747274}
+{"worker": 8, "completed": 60000, "seconds": 266.0403666320001}
+{"worker": 1, "finished": 31250, "seconds": 266.0714367380001}
+{"worker": 13, "finished": 15625, "seconds": 266.10323360300004}
+{"worker": 10, "finished": 15625, "seconds": 266.215451155}
+{"worker": 12, "completed": 60000, "seconds": 266.32991050400005}
+{"worker": 11, "finished": 15625, "seconds": 266.48135511099986}
+{"worker": 1, "completed": 60000, "seconds": 266.5425106980001}
+{"worker": 8, "finished": 46875, "seconds": 266.5553880499999}
+{"worker": 13, "finished": 31250, "seconds": 266.948836736}
+{"worker": 0, "finished": 15625, "seconds": 266.9877948000001}
+{"worker": 12, "finished": 46875, "seconds": 266.97522680600014}
+{"worker": 1, "finished": 46875, "seconds": 267.091809623}
+{"worker": 10, "finished": 31250, "seconds": 267.23132487}
+{"worker": 13, "completed": 60000, "seconds": 267.439512079}
+{"worker": 8, "finished": 62500, "seconds": 267.54477648600005}
+{"worker": 10, "completed": 60000, "seconds": 267.639828311}
+{"worker": 9, "finished": 15625, "seconds": 267.79339748100006}
+{"worker": 11, "finished": 31250, "seconds": 267.9808424139999}
+{"worker": 1, "finished": 62500, "seconds": 268.01320118900003}
+{"worker": 10, "finished": 46875, "seconds": 268.15274224099994}
+{"worker": 6, "finished": 15625, "seconds": 268.372011555}
+{"worker": 13, "finished": 46875, "seconds": 268.352600637}
+{"worker": 11, "completed": 60000, "seconds": 268.4705910769999}
+{"worker": 5, "finished": 15625, "seconds": 268.5853143919999}
+{"worker": 8, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 267.54485716599993, "peak": 4, "peak_kib": 224748, "service_ms": [16.204200999936802, 26.63728200013793, 34.70492800011016], "reconciled": 56250}
+{"worker": 0, "finished": 31250, "seconds": 268.7738648440002}
+{"worker": 12, "finished": 62500, "seconds": 268.75431403000016}
+{"worker": 1, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 268.013225465, "peak": 4, "peak_kib": 224584, "service_ms": [16.228910000108954, 26.66132300009849, 34.738466999897355], "reconciled": 56250}
+{"worker": 10, "finished": 62500, "seconds": 269.1273291729999}
+{"worker": 3, "finished": 15625, "seconds": 269.1538614400001}
+{"worker": 9, "finished": 31250, "seconds": 269.2122467030001}
+{"worker": 11, "finished": 46875, "seconds": 269.3467533119999}
+{"worker": 13, "finished": 62500, "seconds": 269.476588302}
+{"worker": 0, "completed": 60000, "seconds": 269.53579045900005}
+{"worker": 7, "finished": 15625, "seconds": 269.65435872700004}
+{"worker": 15, "finished": 15625, "seconds": 269.67939137999997}
+{"worker": 9, "completed": 60000, "seconds": 269.83703173799995}
+{"worker": 10, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 269.127355242, "peak": 4, "peak_kib": 224768, "service_ms": [16.334392999851843, 26.676048999888735, 34.808930000053806], "reconciled": 56250}
+{"worker": 14, "finished": 15625, "seconds": 269.9866691450002}
+{"worker": 6, "finished": 31250, "seconds": 270.04609228799995}
+{"worker": 13, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 269.476615432, "peak": 4, "peak_kib": 224644, "service_ms": [16.33271099990452, 26.556849999906262, 34.19545799988555], "reconciled": 56250}
+{"worker": 5, "finished": 31250, "seconds": 270.2760812849999}
+{"worker": 3, "finished": 31250, "seconds": 270.257025873}
+{"worker": 4, "finished": 15625, "seconds": 270.29670406900004}
+{"worker": 0, "finished": 46875, "seconds": 270.34854406500017}
+{"worker": 12, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 268.75434713899995, "peak": 4, "peak_kib": 224648, "service_ms": [16.248360999952638, 26.60659099979057, 34.54639500000667], "reconciled": 56250}
+{"worker": 6, "completed": 60000, "seconds": 270.493557517}
+{"worker": 7, "finished": 31250, "seconds": 270.526223224}
+{"worker": 5, "completed": 60000, "seconds": 270.72033564799995}
+{"worker": 11, "finished": 62500, "seconds": 270.74270445799993}
+{"worker": 3, "completed": 60000, "seconds": 270.876788864}
+{"worker": 9, "finished": 46875, "seconds": 270.9087688740001}
+{"worker": 7, "completed": 60000, "seconds": 270.97031552500016}
+{"worker": 14, "finished": 31250, "seconds": 271.1958758300002}
+{"worker": 15, "finished": 31250, "seconds": 271.21018431900006}
+{"worker": 5, "finished": 46875, "seconds": 271.2899833859999}
+{"worker": 4, "finished": 31250, "seconds": 271.3695104169999}
+{"worker": 7, "finished": 46875, "seconds": 271.4399238200001}
+{"worker": 11, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 270.7427288839999, "peak": 4, "peak_kib": 224648, "service_ms": [16.3630419999663, 26.798493999876882, 34.33697700006633], "reconciled": 56250}
+{"worker": 6, "finished": 46875, "seconds": 271.497478172}
+{"worker": 0, "finished": 62500, "seconds": 271.50538830200003}
+{"worker": 14, "completed": 60000, "seconds": 271.5503757810002}
+{"worker": 15, "completed": 60000, "seconds": 271.598770868}
+{"worker": 3, "finished": 46875, "seconds": 271.72046818700005}
+{"worker": 4, "completed": 60000, "seconds": 271.777552322}
+{"worker": 2, "finished": 15625, "seconds": 272.01646438199987}
+{"worker": 14, "finished": 46875, "seconds": 272.10500085600006}
+{"worker": 15, "finished": 46875, "seconds": 272.13062437400004}
+{"worker": 0, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 271.5054693920001, "peak": 4, "peak_kib": 224628, "service_ms": [16.348023999853467, 26.74282999987554, 34.469901999955255], "reconciled": 56250}
+{"worker": 7, "finished": 62500, "seconds": 272.3634850420001}
+{"worker": 5, "finished": 62500, "seconds": 272.398049079}
+{"worker": 4, "finished": 46875, "seconds": 272.39070310400007}
+{"worker": 9, "finished": 62500, "seconds": 272.405948263}
+{"worker": 6, "finished": 62500, "seconds": 272.5901704419998}
+{"worker": 3, "finished": 62500, "seconds": 272.8472966680001}
+{"worker": 14, "finished": 62500, "seconds": 273.139360721}
+{"worker": 2, "finished": 31250, "seconds": 273.13154192699994}
+{"worker": 15, "finished": 62500, "seconds": 273.1863508669999}
+{"worker": 7, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 272.3635206450001, "peak": 4, "peak_kib": 224508, "service_ms": [16.53354700010823, 27.133251000122982, 35.50127099993006], "reconciled": 56250}
+{"worker": 9, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 272.40597347100015, "peak": 4, "peak_kib": 224748, "service_ms": [16.368258000056812, 26.952576999974553, 35.08087099999102], "reconciled": 56250}
+{"worker": 4, "finished": 62500, "seconds": 273.4103066309999}
+{"worker": 5, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 272.3980870749999, "peak": 4, "peak_kib": 224632, "service_ms": [16.395324000086475, 26.85393199999453, 34.973913999920114], "reconciled": 56250}
+{"worker": 2, "completed": 60000, "seconds": 273.48115523399997}
+{"worker": 3, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 272.8478231490001, "peak": 4, "peak_kib": 224636, "service_ms": [16.383184999995137, 26.996006999979727, 34.90221499987456], "reconciled": 56250}
+{"worker": 6, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 272.59020838799984, "peak": 4, "peak_kib": 224764, "service_ms": [16.381787999989683, 26.9304099999772, 34.93613699993148], "reconciled": 56250}
+{"worker": 2, "finished": 46875, "seconds": 273.84597579699994}
+{"worker": 14, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 273.139398067, "peak": 4, "peak_kib": 224656, "service_ms": [16.543017999993026, 27.005523000070752, 35.22871399991345], "reconciled": 56250}
+{"worker": 15, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 273.1863864499999, "peak": 4, "peak_kib": 224652, "service_ms": [16.486438999891107, 27.08855300011237, 34.94503600018106], "reconciled": 56250}
+{"worker": 4, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 273.4103534809999, "peak": 4, "peak_kib": 224764, "service_ms": [16.523796999990736, 27.13832399990679, 35.287373999835836], "reconciled": 56250}
+{"worker": 2, "finished": 62500, "seconds": 274.47337265400006}
+{"worker": 2, "n": 62500, "counts": {"live accepted": 56250, "revoked 403 AGENT_CREDENTIAL_REVOKED": 6250}, "seconds": 274.473411942, "peak": 4, "peak_kib": 224764, "service_ms": [16.636801000004198, 27.415044999997917, 35.46609099998932], "reconciled": 56250}
+{"total": 1000000, "elapsed": 275.3033326739999, "rate": 3632.3570451802298, "counts": {"live accepted": 900000, "revoked 403 AGENT_CREDENTIAL_REVOKED": 100000}}
+{"global_registry": 1000000, "load_s": 12.200947139999926, "peak_kib": 888024}
+{"gateways": 5, "distinct_keys": 320, "statuses": {"403": 160, "200": 1440}}
+{"gateways": 3, "distinct_keys": 320, "statuses": {"403": 96, "200": 864}}
+{"verified_chains": 5, "audit": {"pre_actuation": 2304, "actuation_result": 2304}}
