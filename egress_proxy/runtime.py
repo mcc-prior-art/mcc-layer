@@ -296,8 +296,14 @@ class EgressRuntime:
 
         # Registries from the environment (Redis with no silent fallback; missing
         # required Redis refuses startup inside these builders).
+        # The trusted clock of this proxy (MCC_TIME_TRUST_BACKEND), used by
+        # every time check below. Before 2027-01-01 the proxy ignored the
+        # setting and always used its own clock. Enforcement refuses "local".
+        from mcc_core.trusted_time import trusted_time_source_from_env
+        self.time_source = trusted_time_source_from_env(env)
         self.client = GovernedMCCClient(
             executor=self.executor,
+            time_source=self.time_source,
             authority=build_egress_authority(settings),
             signing_key=signing_key,
             policy_hash=_policy_hash(settings),
@@ -338,7 +344,8 @@ class EgressRuntime:
         # app's event loop (see app.py).
         from mcc_core.audit_integrity import required_integrity_monitor
         self.integrity_monitor = required_integrity_monitor(
-            env, self.client.audit, service="egress proxy", log_name="egress")
+            env, self.client.audit, service="egress proxy", log_name="egress",
+            time_source=self.time_source)
         if self.integrity_monitor is not None:
             self.client.set_integrity_monitor(self.integrity_monitor)
         # Share the runtime's audit chain so the executor can append safe egress

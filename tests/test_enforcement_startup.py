@@ -92,6 +92,23 @@ def test_published_key_list_covers_the_keys_shipped_in_this_repository():
 
 # ---- real processes ----
 
+_REDIS = []
+
+
+def _redis_url():
+    """A real redis-server, shared by this module's fresh-process starts.
+    Enforcement requires the shared Redis clock (MCC_TIME_TRUST_BACKEND=redis),
+    which the audit-integrity startup pass samples, so an unreachable URL
+    would (correctly) refuse every start."""
+    if not _REDIS:
+        from tests.ha._redis_lab import RealRedisServer
+        import atexit
+        server = RealRedisServer().start()
+        atexit.register(server.kill)
+        _REDIS.append(server)
+    return _REDIS[0].url
+
+
 def _start(module, tmp_path, **env):
     """Import a service module in a fresh process, as uvicorn would."""
     redis = {f"MCC_{b}_BACKEND": "redis" for b in (
@@ -99,7 +116,7 @@ def _start(module, tmp_path, **env):
     base = {k: v for k, v in os.environ.items() if not k.startswith("MCC_")}
     base["PYTHONPATH"] = os.pathsep.join(
         [str(ROOT / "src"), str(ROOT), os.environ.get("PYTHONPATH", "")])
-    base.update(redis, MCC_REDIS_URL="redis://127.0.0.1:1/0",
+    base.update(redis, MCC_REDIS_URL=_redis_url(),
                 MCC_AUDIT_LOG_PATH=str(tmp_path / "main.jsonl"),
                 MCC_GATEWAY_AUDIT_LOG_PATH=str(tmp_path / "gateway.jsonl"),
                 MCC_EGRESS_AUDIT_LOG_PATH=str(tmp_path / "egress.jsonl"))
@@ -109,7 +126,7 @@ def _start(module, tmp_path, **env):
 
 
 def _gateway_env(pem, **over):
-    return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_GATEWAY_API_KEY": AGENT_KEY,
+    return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_TIME_TRUST_BACKEND": "redis", "MCC_GATEWAY_API_KEY": AGENT_KEY,
             "MCC_GATEWAY_OPERATOR_API_KEY": OPERATOR_KEY, "MCC_GATEWAY_MODE": "inline",
             "MCC_GATEWAY_SIGNING_KEY_PATH": pem, "MCC_APPROVER_SIGNING_KEY_PATH": pem,
             # First start of a new deployment: its audit log is still empty.
@@ -117,14 +134,14 @@ def _gateway_env(pem, **over):
 
 
 def _main_env(pem, **over):
-    return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_API_KEY": AGENT_KEY,
+    return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_TIME_TRUST_BACKEND": "redis", "MCC_API_KEY": AGENT_KEY,
             "MCC_SIGNING_KEY_PATH": pem, "MCC_POLICY_EXPECTED_HASH": POLICY_FILE_HASH,
             # First start of a new deployment: its audit log is still empty.
             "MCC_AUDIT_INTEGRITY_ALLOW_EMPTY_BOOTSTRAP": "1", **over}
 
 
 def _egress_env(pem, **over):
-    return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_EGRESS_API_KEY": AGENT_KEY,
+    return {"MCC_DEPLOYMENT_MODE": "enforcement", "MCC_TIME_TRUST_BACKEND": "redis", "MCC_EGRESS_API_KEY": AGENT_KEY,
             "MCC_EGRESS_OPERATOR_API_KEY": OPERATOR_KEY, "MCC_EGRESS_SIGNING_KEY_PATH": pem,
             "MCC_EGRESS_ALLOWED_PATHS": "/charge", "MCC_EGRESS_ALLOWED_BODY_FIELDS": "amount",
             "MCC_EGRESS_TENANT_ID": "tenant-prod",
@@ -172,6 +189,17 @@ def test_reference_mode_still_starts_on_defaults(module, tmp_path):
 def test_unknown_deployment_mode_refuses_startup(module, tmp_path):
     r = _start(module, tmp_path, MCC_DEPLOYMENT_MODE="production")
     assert r.returncode != 0 and "DeploymentModeConfigError" in r.stderr
+
+
+@pytest.mark.parametrize("module,env", [
+    ("gateway.app", _gateway_env), ("main", _main_env), ("egress_proxy.app", _egress_env)])
+@pytest.mark.parametrize("clock", ["local", ""])
+def test_enforcement_refuses_each_process_trusting_its_own_clock(module, env, clock, pem, tmp_path):
+    """T-04: every service of an enforcement deployment checks time against the
+    shared, validated Redis clock, never only its own."""
+    r = _start(module, tmp_path, **env(pem, MCC_TIME_TRUST_BACKEND=clock))
+    assert r.returncode != 0 and "STARTED" not in r.stdout
+    assert "EnforcementConfigError" in r.stderr and "MCC_TIME_TRUST_BACKEND" in r.stderr
 
 
 @pytest.mark.parametrize("module,env,override,named", [

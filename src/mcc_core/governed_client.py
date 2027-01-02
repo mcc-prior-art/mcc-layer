@@ -185,6 +185,12 @@ class GovernedMCCClient:
         # dispatch. None: not checked (the services set it; see
         # ``set_integrity_monitor``).
         integrity_monitor: Optional[Any] = None,
+        # The one clock every time check of this client uses (authority
+        # evaluation, token issuance, gate, approvals, challenges,
+        # coordinator, the executor's own token check). None: this process's
+        # clock (LocalTimeSource). Services pass
+        # ``trusted_time_source_from_env(env)``.
+        time_source: Optional[Any] = None,
     ) -> None:
         self.bind_tenant = bind_tenant
         self._decision_audit_details = decision_audit_details
@@ -216,7 +222,9 @@ class GovernedMCCClient:
         self.audit = AuditLog(audit_path or str(Path(tempfile.mkdtemp(prefix="mcc-demo-")) / "audit.jsonl"))
         self.gate = ExecutionGate(
             trusted_keys={signing_key.kid: signing_key.public_key()}, audience=audience,
-            nonce_registry=nonce_registry or InMemoryNonceRegistry(), policy_hash=policy_hash)
+            nonce_registry=nonce_registry or InMemoryNonceRegistry(), policy_hash=policy_hash,
+            time_source=time_source)
+        self.time_source = self.gate.time_source
         # The executor verifies the signed token itself, against the same trust
         # as the gate. Demo doubles without a real side effect may not support it.
         bind = getattr(executor, "bind_authorization", None)
@@ -228,7 +236,7 @@ class GovernedMCCClient:
         velocity_registry = velocity_registry or InMemoryVelocityRegistry()
         self.approvals = ApprovalService(
             approval_registry or InMemoryApprovalRegistry(), SigningKey.generate("mcc-demo-approver"),
-            authority_policy=authority_policy, audit=self.audit,
+            authority_policy=authority_policy, audit=self.audit, time_source=self.time_source,
             require_review=approval_require_review,
             request_limit=approval_request_limit, request_limit_registry=velocity_registry,
             **({} if approval_max_ttl_seconds is None
@@ -252,7 +260,7 @@ class GovernedMCCClient:
                 policy=ConsensusPolicy(threshold=consensus_threshold))
             self.challenges = ChallengeService(
                 challenge_registry or InMemoryChallengeRegistry(),
-                default_ttl_seconds=challenge_ttl_seconds)
+                default_ttl_seconds=challenge_ttl_seconds, time_source=self.time_source)
             self.consensus_threshold = consensus_threshold
 
         self.coordinator = EnforcementCoordinator(
@@ -265,7 +273,8 @@ class GovernedMCCClient:
             consensus_verifier=consensus_verifier, require_consensus=consensus_required,
             challenges=self.challenges, require_challenge=consensus_required,
             bind_consensus_tenant=bind_tenant,
-            integrity_monitor=integrity_monitor)
+            integrity_monitor=integrity_monitor,
+            time_source=self.time_source)
 
     def _foreign_challenge(self, challenge: Any, proposed: ProposedAction) -> Optional[str]:
         """Why ``challenge`` cannot be used for ``proposed`` here, or None.
@@ -302,9 +311,10 @@ class GovernedMCCClient:
 
     # ---- helpers ----
 
-    @staticmethod
-    def _now() -> int:
-        return int(time.time())
+    async def _now(self) -> int:
+        """This client's trusted ``now``. A clock that cannot vouch for its
+        answer raises ``TimeTrustError``; every caller fails closed."""
+        return await self.time_source.now()
 
     def _missing_fields(self, p: ProposedAction) -> List[str]:
         d = p.to_dict()
@@ -328,7 +338,7 @@ class GovernedMCCClient:
                              "transaction_id": proposed.transaction_id, "tenant_id": self.tenant_id},
             consensus_votes=consensus_votes)
 
-    def _issue_token(self, proposed: ProposedAction, verdict: Verdict,
+    async def _issue_token(self, proposed: ProposedAction, verdict: Verdict,
                      forward_context: Dict[str, Any], constraints: Dict[str, Any],
                      *, audit_ref: Optional[str] = None, approval_id: Optional[str] = None,
                      nonce: Optional[str] = None, challenge_id: Optional[str] = None):
@@ -340,6 +350,7 @@ class GovernedMCCClient:
         if challenge_id:
             auth_claims["challenge_id"] = challenge_id
         return self.engine.issue_token(
+            now=await self._now(),
             verdict=verdict.value, subject=proposed.actor, action=proposed.action,
             payload=forward_context, constraints=constraints,
             nonce=nonce if nonce is not None else proposed.nonce,
@@ -387,7 +398,7 @@ class GovernedMCCClient:
 
             decision = self.authority.evaluate(
                 identity=proposed.actor, action=proposed.action,
-                context=proposed.payload, now=self._now())
+                context=proposed.payload, now=await self._now())
 
             verdict = getattr(decision, "verdict", None)
             verdict_value = getattr(verdict, "value", None)
@@ -433,7 +444,7 @@ class GovernedMCCClient:
                 blocked = await self._integrity_blocked(verdict_value, proposed, forward)
                 if blocked is not None:
                     return blocked
-                token = self._issue_token(proposed, verdict, forward, decision.constraints,
+                token = await self._issue_token(proposed, verdict, forward, decision.constraints,
                                           nonce=challenge.nonce, challenge_id=challenge.challenge_id)
                 result = await self._enforce(token, proposed.action, forward, proposed,
                                              consensus_votes=votes)
@@ -441,7 +452,7 @@ class GovernedMCCClient:
                 blocked = await self._integrity_blocked(verdict_value, proposed, forward)
                 if blocked is not None:
                     return blocked
-                token = self._issue_token(proposed, verdict, forward, decision.constraints)
+                token = await self._issue_token(proposed, verdict, forward, decision.constraints)
                 result = await self._enforce(token, proposed.action, forward, proposed)
             return self._from_actuation(verdict_value, proposed, forward, decision.applied_changes, result)
         except Exception as exc:  # noqa: BLE001 — any failure is fail-closed
@@ -497,7 +508,7 @@ class GovernedMCCClient:
                 blocked = await self._integrity_blocked("ESCALATE", proposed, forward)
                 if blocked is not None:
                     return blocked
-                token = self._issue_token(
+                token = await self._issue_token(
                     proposed, Verdict.ALLOW, forward, {}, approval_id=approval_id,
                     nonce=challenge.nonce, challenge_id=challenge.challenge_id)
                 result = await self._enforce(token, proposed.action, forward, proposed,
@@ -506,7 +517,7 @@ class GovernedMCCClient:
                 blocked = await self._integrity_blocked("ESCALATE", proposed, forward)
                 if blocked is not None:
                     return blocked
-                token = self._issue_token(proposed, Verdict.ALLOW, forward, {}, approval_id=approval_id)
+                token = await self._issue_token(proposed, Verdict.ALLOW, forward, {}, approval_id=approval_id)
                 result = await self._enforce(token, proposed.action, forward, proposed)
             out = self._from_actuation("ALLOW", proposed, forward, [], result)
             if not out.executed:
@@ -558,7 +569,7 @@ class GovernedMCCClient:
 
             decision = self.authority.evaluate(
                 identity=proposed.actor, action=proposed.action,
-                context=constrained_payload, now=self._now())
+                context=constrained_payload, now=await self._now())
             verdict = getattr(decision, "verdict", None)
             verdict_value = getattr(verdict, "value", None)
             if verdict_value not in VERDICTS:
@@ -582,7 +593,7 @@ class GovernedMCCClient:
             blocked = await self._integrity_blocked("CONSTRAIN", proposed, forward)
             if blocked is not None:
                 return blocked
-            token = self._issue_token(
+            token = await self._issue_token(
                 proposed, Verdict.CONSTRAIN, forward, decision.constraints,
                 nonce=challenge.nonce, challenge_id=challenge.challenge_id)
             result = await self._enforce(token, proposed.action, forward, proposed,
