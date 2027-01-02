@@ -265,7 +265,8 @@ def test_an_unavailable_clock_or_replay_registry_refuses():
     assert App(Down()).send(signature())[0] == 401
     app = App()
     app.clock.now_value = None
-    assert app.send(signature()) == (401, "AGENT_SIGNATURE_CLOCK_UNTRUSTED")
+    # Refused, as "cannot check now" (503), not as a bad signature (401).
+    assert app.send(signature()) == (503, "AGENT_SIGNATURE_CLOCK_UNTRUSTED")
 
 
 def test_an_oversized_signed_body_is_refused():

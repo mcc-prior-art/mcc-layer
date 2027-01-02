@@ -74,7 +74,7 @@ class OperatorAuthMiddleware:
         error, token = await self.verifier.claims(
             values[0].decode("latin-1"), method=scope["method"], target=_target(scope))
         if error is not None:
-            return await _refuse(send, 401, error)
+            return await _refuse(send, refusal_status(error), error)
         body, receive = await _read_body(receive, send)
         if body is None:
             return None

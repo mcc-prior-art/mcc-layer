@@ -214,3 +214,15 @@ mutation-test: ## Run the mutation/defects.py corpus (PR #71 Workstream J); exit
 
 verify-assurance: ## Reproducible entry point: independent-assurance + TLC + mutation-test, in order, fail-fast, non-destructive. See docs/REPRODUCING_ASSURANCE.md. NOTE: make's own exit code is always 0/2 (GNU Make convention) -- run scripts/verify_assurance.sh directly for the exact originating exit code.
 	@bash scripts/verify_assurance.sh
+
+# ---------------------------------------------------------------------------
+# F7 fleet validation (docs/FLEET_VALIDATION.md). Seeded; results in
+# benchmarks/fleet_validation/results/. The HTTP layer needs redis-server.
+# ---------------------------------------------------------------------------
+.PHONY: fleet-validate-identity fleet-validate-http
+FLEET_PYTHONPATH := src:sdk/python/src:.
+fleet-validate-identity: ## F7 layer A: 3,000 principals, every ordered pair through the real identity checks
+	PYTHONPATH=$(FLEET_PYTHONPATH) python -m benchmarks.fleet_validation.identity_pairs --principals 3000 --tenants 10 --seed 7 > benchmarks/fleet_validation/results/identity_pairs.json
+
+fleet-validate-http: ## F7 layer B: attack matrix + load on 3+1 real gateway processes sharing one redis-server
+	PYTHONPATH=$(FLEET_PYTHONPATH) python -m benchmarks.fleet_validation.http_layer --principals 3000 --pairs 1000 --steps 50,200,500,1000 --out benchmarks/fleet_validation/results/http_layer.json
