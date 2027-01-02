@@ -1,0 +1,265 @@
+{
+  "benchmark": "registry_lookup",
+  "seed": 198,
+  "environment": {
+    "python": "3.13.18",
+    "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+    "cpu_count": 4,
+    "peak_rss_kib": 2042936
+  },
+  "note": "local, single process, self-measured; BEFORE = full-scan algorithms replaced by this change",
+  "results": [
+    {
+      "n": 10000,
+      "load_seconds": 0.263,
+      "registry_bytes": 5426626,
+      "index_bytes": 1609064,
+      "methods": {
+        "has_credential": {
+          "before": {
+            "samples": 45935,
+            "p50_us": 280.551,
+            "p95_us": 519.495,
+            "p99_us": 623.508,
+            "max_us": 1753.462,
+            "cpu_us_per_call": 288.25625982366387
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 0.284,
+            "p95_us": 0.422,
+            "p99_us": 0.566,
+            "max_us": 41.651,
+            "cpu_us_per_call": 0.4581980699999999
+          },
+          "p99_speedup": 1101.6
+        },
+        "is_registered_principal": {
+          "before": {
+            "samples": 89447,
+            "p50_us": 240.538,
+            "p95_us": 412.312,
+            "p99_us": 518.14,
+            "max_us": 1904.385,
+            "cpu_us_per_call": 238.8630146902635
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 0.353,
+            "p95_us": 0.618,
+            "p99_us": 0.852,
+            "max_us": 37.653,
+            "cpu_us_per_call": 0.4974889400000037
+          },
+          "p99_speedup": 608.1
+        },
+        "authenticate": {
+          "before": {
+            "samples": 25899,
+            "p50_us": 772.461,
+            "p95_us": 828.938,
+            "p99_us": 964.625,
+            "max_us": 1504.27,
+            "cpu_us_per_call": 753.9966529209622
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 1.194,
+            "p95_us": 1.553,
+            "p99_us": 2.046,
+            "max_us": 49.29,
+            "cpu_us_per_call": 1.3679792399999968
+          },
+          "p99_speedup": 471.5
+        },
+        "resolve": {
+          "before": {
+            "samples": 26476,
+            "p50_us": 765.736,
+            "p95_us": 1062.783,
+            "p99_us": 1141.247,
+            "max_us": 4102.039,
+            "cpu_us_per_call": 765.8942577428616
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 1.016,
+            "p95_us": 1.365,
+            "p99_us": 1.743,
+            "max_us": 58.308,
+            "cpu_us_per_call": 1.163175040000013
+          },
+          "p99_speedup": 654.8
+        }
+      }
+    },
+    {
+      "n": 100000,
+      "load_seconds": 3.203,
+      "registry_bytes": 53964504,
+      "index_bytes": 13989096,
+      "methods": {
+        "has_credential": {
+          "before": {
+            "samples": 5177,
+            "p50_us": 2851.367,
+            "p95_us": 4405.304,
+            "p99_us": 5886.296,
+            "max_us": 7796.491,
+            "cpu_us_per_call": 2867.715655205719
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 0.471,
+            "p95_us": 0.775,
+            "p99_us": 0.944,
+            "max_us": 56.153,
+            "cpu_us_per_call": 0.5936375499999258
+          },
+          "p99_speedup": 6235.5
+        },
+        "is_registered_principal": {
+          "before": {
+            "samples": 4744,
+            "p50_us": 3019.836,
+            "p95_us": 4708.063,
+            "p99_us": 6120.855,
+            "max_us": 9114.724,
+            "cpu_us_per_call": 3031.440184865092
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 0.818,
+            "p95_us": 1.323,
+            "p99_us": 1.575,
+            "max_us": 46.421,
+            "cpu_us_per_call": 1.0072995300001253
+          },
+          "p99_speedup": 3886.3
+        },
+        "authenticate": {
+          "before": {
+            "samples": 2547,
+            "p50_us": 7705.482,
+            "p95_us": 9973.88,
+            "p99_us": 10739.917,
+            "max_us": 12466.621,
+            "cpu_us_per_call": 7828.453455045152
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 1.908,
+            "p95_us": 2.759,
+            "p99_us": 3.674,
+            "max_us": 40.795,
+            "cpu_us_per_call": 2.1232080699999756
+          },
+          "p99_speedup": 2923.2
+        },
+        "resolve": {
+          "before": {
+            "samples": 2597,
+            "p50_us": 8085.38,
+            "p95_us": 12075.645,
+            "p99_us": 12203.307,
+            "max_us": 14657.997,
+            "cpu_us_per_call": 9553.538310743175
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 1.868,
+            "p95_us": 2.653,
+            "p99_us": 3.536,
+            "max_us": 44.281,
+            "cpu_us_per_call": 2.1085493300000735
+          },
+          "p99_speedup": 3451.2
+        }
+      }
+    },
+    {
+      "n": 1000000,
+      "load_seconds": 38.784,
+      "registry_bytes": 517035708,
+      "index_bytes": 123109352,
+      "methods": {
+        "has_credential": {
+          "before": {
+            "samples": 278,
+            "p50_us": 59523.405,
+            "p95_us": 92613.727,
+            "p99_us": 98435.455,
+            "max_us": 102866.199,
+            "cpu_us_per_call": 61332.96816546767
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 0.864,
+            "p95_us": 1.258,
+            "p99_us": 1.5,
+            "max_us": 60.608,
+            "cpu_us_per_call": 1.0615123799999537
+          },
+          "p99_speedup": 65623.6
+        },
+        "is_registered_principal": {
+          "before": {
+            "samples": 297,
+            "p50_us": 53537.643,
+            "p95_us": 84133.064,
+            "p99_us": 87673.081,
+            "max_us": 90405.889,
+            "cpu_us_per_call": 54506.89476767681
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 1.196,
+            "p95_us": 1.646,
+            "p99_us": 1.949,
+            "max_us": 53.398,
+            "cpu_us_per_call": 1.3685414000002538
+          },
+          "p99_speedup": 44983.6
+        },
+        "authenticate": {
+          "before": {
+            "samples": 257,
+            "p50_us": 78772.862,
+            "p95_us": 115667.163,
+            "p99_us": 123954.951,
+            "max_us": 129397.799,
+            "cpu_us_per_call": 81460.9747821012
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 2.166,
+            "p95_us": 3.418,
+            "p99_us": 4.665,
+            "max_us": 47.961,
+            "cpu_us_per_call": 2.4634098900000367
+          },
+          "p99_speedup": 26571.3
+        },
+        "resolve": {
+          "before": {
+            "samples": 243,
+            "p50_us": 67744.554,
+            "p95_us": 105310.318,
+            "p99_us": 118229.494,
+            "max_us": 150774.248,
+            "cpu_us_per_call": 74366.07022633754
+          },
+          "after": {
+            "samples": 100000,
+            "p50_us": 2.442,
+            "p95_us": 3.909,
+            "p99_us": 5.507,
+            "max_us": 159.699,
+            "cpu_us_per_call": 2.9028289199999335
+          },
+          "p99_speedup": 21468.9
+        }
+      }
+    }
+  ]
+}

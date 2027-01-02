@@ -1,0 +1,307 @@
+{
+  "n": 2000,
+  "registered_identities": 1000000,
+  "auth_ms_per_request_profiled": 0.207,
+  "cycle_ms_per_execution_profiled": 1.941,
+  "note": "times include cProfile overhead; use the ranking, not the absolute numbers",
+  "auth_top_tottime": [
+    {
+      "function": "~:0:<method 'verify' of 'cryptography.hazmat.bindings._rust.openssl.ed25519.Ed25519PublicKey' objects>",
+      "calls": 2000,
+      "tottime_s": 0.2172,
+      "cumtime_s": 0.2172
+    },
+    {
+      "function": "mcc_core/nonce.py:160:consume",
+      "calls": 2000,
+      "tottime_s": 0.0429,
+      "cumtime_s": 0.044
+    },
+    {
+      "function": "mcc_core/agent_signature.py:75:claims",
+      "calls": 2000,
+      "tottime_s": 0.014,
+      "cumtime_s": 0.3163
+    },
+    {
+      "function": "/usr/local/lib/python3.13/json/encoder.py:207:iterencode",
+      "calls": 4000,
+      "tottime_s": 0.0129,
+      "cumtime_s": 0.0129
+    },
+    {
+      "function": "mcc_core/agent_signature.py:132:__call__",
+      "calls": 2000,
+      "tottime_s": 0.0129,
+      "cumtime_s": 0.4062
+    },
+    {
+      "function": "/usr/local/lib/python3.13/json/__init__.py:185:dumps",
+      "calls": 4000,
+      "tottime_s": 0.0054,
+      "cumtime_s": 0.0262
+    },
+    {
+      "function": "~:0:<built-in method builtins.isinstance>",
+      "calls": 44015,
+      "tottime_s": 0.0053,
+      "cumtime_s": 0.0053
+    },
+    {
+      "function": "mcc_core/agent_signature.py:83:<genexpr>",
+      "calls": 18000,
+      "tottime_s": 0.0052,
+      "cumtime_s": 0.0068
+    },
+    {
+      "function": "/home/user/mcc-layer/benchmarks/profile_cycle.py:74:_auth_requests",
+      "calls": 1,
+      "tottime_s": 0.0052,
+      "cumtime_s": 0.4121
+    },
+    {
+      "function": "/usr/local/lib/python3.13/json/encoder.py:185:encode",
+      "calls": 4000,
+      "tottime_s": 0.005,
+      "cumtime_s": 0.0197
+    },
+    {
+      "function": "~:0:<built-in method builtins.all>",
+      "calls": 4000,
+      "tottime_s": 0.0049,
+      "cumtime_s": 0.0131
+    },
+    {
+      "function": "mcc_core/signing.py:112:verify_token",
+      "calls": 2000,
+      "tottime_s": 0.0048,
+      "cumtime_s": 0.2396
+    }
+  ],
+  "cycle_top_tottime": [
+    {
+      "function": "~:0:<built-in method posix.fsync>",
+      "calls": 4001,
+      "tottime_s": 1.1545,
+      "cumtime_s": 1.1545
+    },
+    {
+      "function": "~:0:<method 'verify' of 'cryptography.hazmat.bindings._rust.openssl.ed25519.Ed25519PublicKey' objects>",
+      "calls": 4000,
+      "tottime_s": 0.4762,
+      "cumtime_s": 0.4762
+    },
+    {
+      "function": "/usr/local/lib/python3.13/json/encoder.py:207:iterencode",
+      "calls": 22000,
+      "tottime_s": 0.1495,
+      "cumtime_s": 0.1495
+    },
+    {
+      "function": "~:0:<built-in method _io.open>",
+      "calls": 15999,
+      "tottime_s": 0.0885,
+      "cumtime_s": 0.0901
+    },
+    {
+      "function": "~:0:<method 'sign' of 'cryptography.hazmat.bindings._rust.openssl.ed25519.Ed25519PrivateKey' objects>",
+      "calls": 2000,
+      "tottime_s": 0.0875,
+      "cumtime_s": 0.0875
+    },
+    {
+      "function": "mcc_core/coordinator.py:225:enforce",
+      "calls": 2001,
+      "tottime_s": 0.0815,
+      "cumtime_s": 2.7408
+    },
+    {
+      "function": "mcc_core/audit.py:393:append",
+      "calls": 4000,
+      "tottime_s": 0.0704,
+      "cumtime_s": 2.0692
+    },
+    {
+      "function": "~:0:<method 'split' of 're.Pattern' objects>",
+      "calls": 3999,
+      "tottime_s": 0.0643,
+      "cumtime_s": 0.0643
+    },
+    {
+      "function": "mcc_core/nonce.py:160:consume",
+      "calls": 2000,
+      "tottime_s": 0.0523,
+      "cumtime_s": 0.0535
+    },
+    {
+      "function": "/home/user/mcc-layer/gateway/governance_service.py:426:execute_with_mandate",
+      "calls": 2001,
+      "tottime_s": 0.0464,
+      "cumtime_s": 3.7139
+    },
+    {
+      "function": "mcc_core/audit.py:258:_holds",
+      "calls": 3999,
+      "tottime_s": 0.0433,
+      "cumtime_s": 0.1516
+    },
+    {
+      "function": "/usr/local/lib/python3.13/json/__init__.py:185:dumps",
+      "calls": 22000,
+      "tottime_s": 0.0406,
+      "cumtime_s": 0.246
+    }
+  ],
+  "cycle_top_cumtime": [
+    {
+      "function": "/home/user/mcc-layer/benchmarks/workload.py:123:exec_mandate",
+      "calls": 2001,
+      "tottime_s": 0.0167,
+      "cumtime_s": 3.7488
+    },
+    {
+      "function": "/home/user/mcc-layer/gateway/governance_service.py:144:wrapper",
+      "calls": 2001,
+      "tottime_s": 0.0117,
+      "cumtime_s": 3.7256
+    },
+    {
+      "function": "/home/user/mcc-layer/gateway/governance_service.py:426:execute_with_mandate",
+      "calls": 2001,
+      "tottime_s": 0.0464,
+      "cumtime_s": 3.7139
+    },
+    {
+      "function": "/home/user/mcc-layer/gateway/governance_service.py:1065:_run",
+      "calls": 2001,
+      "tottime_s": 0.0168,
+      "cumtime_s": 2.7699
+    },
+    {
+      "function": "mcc_core/coordinator.py:225:enforce",
+      "calls": 2001,
+      "tottime_s": 0.0815,
+      "cumtime_s": 2.7408
+    },
+    {
+      "function": "mcc_core/coordinator.py:218:_record",
+      "calls": 4000,
+      "tottime_s": 0.0111,
+      "cumtime_s": 2.0803
+    },
+    {
+      "function": "mcc_core/audit.py:393:append",
+      "calls": 4000,
+      "tottime_s": 0.0704,
+      "cumtime_s": 2.0692
+    },
+    {
+      "function": "~:0:<built-in method posix.fsync>",
+      "calls": 4001,
+      "tottime_s": 1.1545,
+      "cumtime_s": 1.1545
+    },
+    {
+      "function": "mcc_core/signing.py:112:verify_token",
+      "calls": 4000,
+      "tottime_s": 0.0211,
+      "cumtime_s": 0.5766
+    },
+    {
+      "function": "~:0:<method 'verify' of 'cryptography.hazmat.bindings._rust.openssl.ed25519.Ed25519PublicKey' objects>",
+      "calls": 4000,
+      "tottime_s": 0.4762,
+      "cumtime_s": 0.4762
+    },
+    {
+      "function": "mcc_core/mandate.py:176:authorize",
+      "calls": 2000,
+      "tottime_s": 0.0205,
+      "cumtime_s": 0.473
+    },
+    {
+      "function": "mcc_core/mandate.py:365:verify",
+      "calls": 2000,
+      "tottime_s": 0.0025,
+      "cumtime_s": 0.4082
+    },
+    {
+      "function": "mcc_core/mandate.py:383:_verify",
+      "calls": 2000,
+      "tottime_s": 0.0285,
+      "cumtime_s": 0.4057
+    },
+    {
+      "function": "mcc_core/gate.py:92:verify",
+      "calls": 2000,
+      "tottime_s": 0.0021,
+      "cumtime_s": 0.3872
+    },
+    {
+      "function": "mcc_core/gate.py:110:_verify",
+      "calls": 2000,
+      "tottime_s": 0.025,
+      "cumtime_s": 0.3851
+    },
+    {
+      "function": "/usr/local/lib/python3.13/json/__init__.py:185:dumps",
+      "calls": 22000,
+      "tottime_s": 0.0406,
+      "cumtime_s": 0.246
+    },
+    {
+      "function": "mcc_core/core.py:54:issue_token",
+      "calls": 2000,
+      "tottime_s": 0.0222,
+      "cumtime_s": 0.2353
+    },
+    {
+      "function": "mcc_core/signing.py:30:canonical_bytes",
+      "calls": 18000,
+      "tottime_s": 0.0183,
+      "cumtime_s": 0.2239
+    },
+    {
+      "function": "/usr/local/lib/python3.13/json/encoder.py:185:encode",
+      "calls": 22000,
+      "tottime_s": 0.0352,
+      "cumtime_s": 0.1975
+    },
+    {
+      "function": "mcc_core/audit.py:298:_read_last_entry",
+      "calls": 4000,
+      "tottime_s": 0.0097,
+      "cumtime_s": 0.1636
+    },
+    {
+      "function": "mcc_core/audit.py:258:_holds",
+      "calls": 3999,
+      "tottime_s": 0.0433,
+      "cumtime_s": 0.1516
+    },
+    {
+      "function": "/usr/local/lib/python3.13/json/encoder.py:207:iterencode",
+      "calls": 22000,
+      "tottime_s": 0.1495,
+      "cumtime_s": 0.1495
+    },
+    {
+      "function": "~:0:<built-in method builtins.next>",
+      "calls": 18000,
+      "tottime_s": 0.0183,
+      "cumtime_s": 0.143
+    },
+    {
+      "function": "mcc_core/signing.py:103:sign_token",
+      "calls": 2000,
+      "tottime_s": 0.0075,
+      "cumtime_s": 0.1347
+    },
+    {
+      "function": "mcc_core/audit.py:344:_locked",
+      "calls": 8000,
+      "tottime_s": 0.0196,
+      "cumtime_s": 0.1238
+    }
+  ]
+}
