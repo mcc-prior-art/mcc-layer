@@ -133,6 +133,7 @@ class Stack:
         kw = dict(delegation=delegation, actor="agent/payments-bot", action=ACTION, resource=RESOURCE,
                   purpose=PURPOSE, context=context(), tenant_id=TENANT)
         kw.update(overrides)
+        kw.setdefault("agent", AuthenticatedAgent(kw["tenant_id"], kw["actor"], "benchmark:in-process"))
         return await self.service.execute_with_delegation(idempotency_key=idempotency_key, **kw)
 
 

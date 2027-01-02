@@ -831,6 +831,7 @@ def build_governance_service(
         consensus_verifier=consensus_verifier, challenge_service=challenge_service,
         pre_execution_control=pre_execution_control, time_source=time_source,
         delegation_verifier=delegation_verifier,
+        delegation_owner_budgets=_delegation_owner_budgets(env, delegation_verifier),
         integrity_monitor=integrity_monitor,
         mandate_tenant_mode=_mandate_tenant_mode_from_env(env),
         agent_identity_mode=agent_identity_mode_from_env(env),
@@ -996,6 +997,20 @@ def _build_consensus_verifier(env):
         trusted_keys=trust.active_trusted_keys(now=int(time.time())),
         policy=ConsensusPolicy(threshold=threshold),
     )
+
+
+def _delegation_owner_budgets(env, delegation_verifier):
+    """F6: ``MCC_DELEGATION_OWNER_BUDGETS_CONFIG``. Enforcement mode with
+    delegation enabled requires it: without owner-scope budgets, several
+    delegations of one owner each spend their own max_amount."""
+    from mcc_core.delegation import owner_budgets_from_env
+    from mcc_core.deployment_mode import is_enforcement_mode, refuse_development_settings
+    budgets = owner_budgets_from_env(env)
+    if budgets is None and delegation_verifier is not None and is_enforcement_mode(env):
+        refuse_development_settings([
+            "MCC_DELEGATION_OWNER_BUDGETS_CONFIG is not set while delegation is enabled "
+            "(each delegation of one owner would spend its own max_amount)"])
+    return budgets
 
 
 def _build_delegation_verifier(env, revocation, time_source):

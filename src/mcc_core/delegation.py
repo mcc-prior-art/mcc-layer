@@ -458,7 +458,116 @@ def delegation_velocity_descriptor(
     )
 
 
+class OwnerBudgetConfigError(ValueError):
+    """An owner-scope budget configuration that must not be used."""
+
+
+@dataclass(frozen=True)
+class OwnerBudget:
+    tenant_id: str
+    owner_id: str          # an owner id, or "*" = every owner, each with its own budget
+    purpose: str
+    currency: str
+    max_amount: float
+    window_seconds: int
+
+
+_OWNER_BUDGET_FIELDS = {"tenant_id", "owner_id", "purpose", "currency", "max_amount", "window_seconds"}
+
+
+class DelegationOwnerBudgets:
+    """F6: cumulative limits per (tenant, owner, purpose, currency), shared by
+    EVERY delegation of that owner -- not one budget per delegation.
+
+    Without it, each delegation carries its own ``max_amount`` counter: an
+    owner (or a compromised owner key) issuing several delegations, or
+    several recipients holding one each and acting together, multiplies the
+    amount that can leave in one scope. The operator sets these limits
+    server-side (``MCC_DELEGATION_OWNER_BUDGETS_CONFIG``); a delegation cannot
+    raise them. An exact ``owner_id`` entry takes precedence over ``"*"``.
+
+    Config::
+
+        {"owner_budgets": [
+          {"tenant_id": "t1", "owner_id": "*", "purpose": "invoice-payment",
+           "currency": "EUR", "max_amount": 5000, "window_seconds": 2592000}]}
+    """
+
+    def __init__(self, entries: List[OwnerBudget]) -> None:
+        self._by_key: Dict[tuple, OwnerBudget] = {}
+        for e in entries:
+            key = (e.tenant_id, e.owner_id, e.purpose, e.currency)
+            if key in self._by_key:
+                raise OwnerBudgetConfigError(f"duplicate owner budget for {key}")
+            self._by_key[key] = e
+
+    @classmethod
+    def from_config(cls, config: Any) -> "DelegationOwnerBudgets":
+        if not isinstance(config, dict) or set(config) != {"owner_budgets"} \
+                or not isinstance(config["owner_budgets"], list) or not config["owner_budgets"]:
+            raise OwnerBudgetConfigError('owner budget config must be {"owner_budgets": [ ... ]} (non-empty)')
+        entries = []
+        for i, raw in enumerate(config["owner_budgets"]):
+            if not isinstance(raw, dict) or set(raw) != _OWNER_BUDGET_FIELDS:
+                raise OwnerBudgetConfigError(
+                    f"owner_budgets[{i}] must have exactly the fields {sorted(_OWNER_BUDGET_FIELDS)}")
+            for f in ("tenant_id", "owner_id", "purpose", "currency"):
+                v = raw[f]
+                if not isinstance(v, str) or not v.strip() or v != v.strip():
+                    raise OwnerBudgetConfigError(f"owner_budgets[{i}].{f} must be a non-empty, unpadded string")
+            amount, window = raw["max_amount"], raw["window_seconds"]
+            if not _finite_number(amount) or amount <= 0:
+                raise OwnerBudgetConfigError(f"owner_budgets[{i}].max_amount must be a positive number")
+            if isinstance(window, bool) or not isinstance(window, int) or window < 1:
+                raise OwnerBudgetConfigError(f"owner_budgets[{i}].window_seconds must be a positive integer")
+            entries.append(OwnerBudget(raw["tenant_id"], raw["owner_id"], raw["purpose"],
+                                       raw["currency"].upper(), float(amount), window))
+        return cls(entries)
+
+    def budget_for(self, delegation: Mapping[str, Any], *, purpose: str) -> Optional[OwnerBudget]:
+        tenant, owner = delegation.get("tenant_id"), delegation.get("owner_id")
+        currency = str(delegation.get("currency") or "").upper()
+        return (self._by_key.get((tenant, owner, purpose, currency))
+                or self._by_key.get((tenant, "*", purpose, currency)))
+
+    @staticmethod
+    def limit(budget: OwnerBudget) -> VelocityLimit:
+        return VelocityLimit(
+            name="delegation-owner-budget", window_seconds=budget.window_seconds,
+            max_amount=budget.max_amount, aggregate_by=("owner_scope",))
+
+    @staticmethod
+    def descriptor(delegation: Mapping[str, Any], *, purpose: str, amount: float,
+                   recipient: Optional[str]) -> VelocityDescriptor:
+        # The real owner id, even under a "*" entry: each owner has its own
+        # counter. Values are hashed into the Redis key by VelocityLimit.
+        scope = "|".join([str(delegation.get("tenant_id")), str(delegation.get("owner_id")),
+                          purpose, str(delegation.get("currency") or "").upper()])
+        return VelocityDescriptor(
+            dimensions={"owner_scope": scope}, amount=float(amount),
+            currency=str(delegation.get("currency") or "").upper() or None, destination=recipient)
+
+
+def owner_budgets_from_env(env: Mapping[str, str]) -> Optional[DelegationOwnerBudgets]:
+    """``MCC_DELEGATION_OWNER_BUDGETS_CONFIG`` or None. A set but unusable
+    file raises (OwnerBudgetConfigError), never a silent fallback."""
+    import json
+    path = (env.get("MCC_DELEGATION_OWNER_BUDGETS_CONFIG") or "").strip()
+    if not path:
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise OwnerBudgetConfigError(f"cannot load owner budget config {path!r}: {exc}") from exc
+    return DelegationOwnerBudgets.from_config(config)
+
+
 __all__ = [
+    "DelegationOwnerBudgets",
+    "OwnerBudget",
+    "OwnerBudgetConfigError",
+    "owner_budgets_from_env",
     "REQUIRED_FIELDS",
     "DelegationAuthority",
     "DelegationAuthorityDecision",
