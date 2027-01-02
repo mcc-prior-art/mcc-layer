@@ -33,6 +33,22 @@ On [covered paths](docs/MCC_CORE_2027_BASELINE.md#follow-one-operation), the
 [coordinator](src/mcc_core/coordinator.py) checks token timing and rechecks the signed credential ID
 against the revocation list before taking dispatch ownership. Revocation cannot recall a payment already handed off.
 
+## One million synthetic identities
+
+**100,000 credentials revoked. No revoked identity reached simulated dispatch.**
+
+In a [single-host experiment on commit `5a9a087`](docs/MILLION_IDENTITY_BENCHMARK.md), each synthetic agent had a distinct Ed25519 key and submitted one signed request in the measured run. The harness admitted up to **64 requests at a time** across 16 processes.
+
+| Outcome | Observed |
+|---|---:|
+| Permitted actions matched to simulated dispatches | 900,000 |
+| Requests rejected after revocation acknowledgement | 100,000 / 100,000 |
+| Verified audit chains | 16 / 16 |
+
+The selected agents waited for the entire revocation batch to finish before sending their requests. This self-administered test measures post-acknowledgement behavior. It does not establish a limit for production throughput or cover actions already in flight.
+
+[Method and limitations](docs/MILLION_IDENTITY_BENCHMARK.md) · [Reproduce the experiment](benchmarks/fleet_load/million/README.md) · [Recorded results](benchmarks/fleet_load/million/core.jsonl)
+
 ## Implementation snapshot · 1 January 2027
 
 Reviewed through [PR #186](https://github.com/mcc-prior-art/mcc-layer/pull/186) at [`e9cade11`](https://github.com/mcc-prior-art/mcc-layer/commit/e9cade1111ac9c94487491b9cb58e5a583248678). [Latest main history](https://github.com/mcc-prior-art/mcc-layer/commits/main/)

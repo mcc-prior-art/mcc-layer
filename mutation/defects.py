@@ -87,7 +87,7 @@ DEFECTS: List[Defect] = [
         id="nonce-replay-allowed",
         description="In-memory nonce registry no longer rejects a nonce it has already seen (replay accepted).",
         file_path="src/mcc_core/nonce.py",
-        find="        if nonce in self._seen:\n            return False",
+        find="        if exp is not None and exp > now:\n            return False",
         replace="        if False:  # MUTATED: replay check disabled\n            return False",
         detector_tests=("mutation/detectors.py::test_in_memory_nonce_registry_rejects_replay",),
     ),

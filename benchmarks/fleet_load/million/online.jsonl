@@ -1,0 +1,5 @@
+{"registry": 1000000, "targets": 100}
+{"preflight_executed": 500}
+{"remaining": 3, "after_revocations": 50, "executions": 912}
+{"revocations": 100, "operator_ms": [97.035, 125.531, 157.197, 241.13], "last_response_after_ack_ms": [10.036, 16.896, 20.724, 21.121], "control": [97, 408, 402], "immediate_denials": 400, "final_denials": 300}
+{"chains": 5, "events": {"pre_actuation": 1407, "actuation_result": 1407, "agent_credential_revoked": 100}, "unique_executions": 1407}
