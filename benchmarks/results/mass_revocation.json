@@ -1,0 +1,35 @@
+{
+  "benchmark": "mass_revocation",
+  "registry": 1000000,
+  "revoked": 100000,
+  "revoke_concurrency": 64,
+  "traffic_workers": 16,
+  "revoke_seconds": 10.38,
+  "revocations_per_second": 9636,
+  "gc_freeze": true,
+  "revoke_ack": {
+    "count": 100000,
+    "p50_ms": 6.467917,
+    "p95_ms": 8.372765,
+    "p99_ms": 9.48856,
+    "max_ms": 11.36529
+  },
+  "revoke_calls_refused_then_retried": 0,
+  "requests_during_revocation": 25040,
+  "requests_refused": 7564,
+  "request_checks_unavailable_refused": 0,
+  "request_check": {
+    "count": 25040,
+    "p50_ms": 6.467913,
+    "p95_ms": 8.324792,
+    "p99_ms": 9.475674,
+    "max_ms": 11.360079
+  },
+  "violations_after_ack": 0,
+  "revoked_not_refused_after": 0,
+  "untouched_sampled": 9011,
+  "untouched_wrongly_refused": 0,
+  "python": "3.13.18",
+  "cpu_count": 4,
+  "note": "single host, real redis-server, in-process traffic; self-measured"
+}

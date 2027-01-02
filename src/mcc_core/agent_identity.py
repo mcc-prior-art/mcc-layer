@@ -57,8 +57,8 @@ import base64
 import hashlib
 import json
 import re
-import secrets
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Dict, Mapping, Optional
 
 AGENT_IDENTITY_STRICT = "strict"
@@ -200,6 +200,23 @@ class AgentCredentialRegistry:
                     f"agents[{i}]: duplicate public_key (one key may identify exactly one principal)")
             public_keys.add(raw["public_key"])
             self._signers[entry.credential_id] = (entry, public_key)
+        # Indexes built once: the registry never changes after loading
+        # (revocation on running services is the separate shared list). Every
+        # per-request lookup below is O(1); before, several of them scanned
+        # every entry (about 0.6 ms at 10k entries, about 60 ms at 1M).
+        self._ids = frozenset(ids)
+        self._tenant_principals = frozenset(
+            (e.tenant_id, e.principal_id) for e in self._entries())
+        tenants: Dict[str, set] = {}
+        for e in self._entries():
+            tenants.setdefault(e.principal_id, set()).add(e.tenant_id)
+        self._multi_tenant_principals = tuple(sorted(p for p, t in tenants.items() if len(t) > 1))
+        # Read-only from here on. A registry version is one object, complete
+        # before the constructor returns (a refused entry raises and leaves no
+        # object); a new signed version is a new object built at startup, never
+        # an in-place edit that a concurrent request could see half-done.
+        self._by_hash = MappingProxyType(self._by_hash)
+        self._signers = MappingProxyType(self._signers)
 
     @classmethod
     def from_config(cls, config: Any) -> "AgentCredentialRegistry":
@@ -222,7 +239,7 @@ class AgentCredentialRegistry:
         """Load ``path``: a signed registry bundle when a provisioning key is
         configured (required in enforcement mode), see ``registry_bundle``."""
         from .registry_bundle import load_registry_document
-        return cls.from_config(load_registry_document(path, kind="agents", env=env))
+        return freeze_if_large(cls.from_config(load_registry_document(path, kind="agents", env=env)))
 
     def __len__(self) -> int:
         return len(self._by_hash) + len(self._signers)
@@ -234,7 +251,7 @@ class AgentCredentialRegistry:
         return bool(self._signers)
 
     def has_credential(self, credential_id: str) -> bool:
-        return any(e.credential_id == credential_id for e in self._entries())
+        return isinstance(credential_id, str) and credential_id in self._ids
 
     def overlaps(self, other: "AgentCredentialRegistry") -> bool:
         """Whether both name the same credential id, principal or signing key."""
@@ -261,19 +278,26 @@ class AgentCredentialRegistry:
         """F1b: principal ids registered in more than one tenant. Runtimes
         whose consensus evidence is bound to the actor but not the tenant
         (``main.py``) refuse to start with such a registry."""
-        seen: Dict[str, set] = {}
-        for e in self._entries():
-            seen.setdefault(e.principal_id, set()).add(e.tenant_id)
-        return sorted(p for p, t in seen.items() if len(t) > 1)
+        return list(self._multi_tenant_principals)
 
     def is_registered_principal(self, principal_id: Any, *, tenant_id: str) -> bool:
         """F1: whether ``principal_id`` is an agent identity of ``tenant_id``
         in this registry -- ANY status (a revoked agent is still an agent
         identity the shared tenant key must not assume). Never raises."""
-        if not isinstance(principal_id, str):
+        if not isinstance(principal_id, str) or not isinstance(tenant_id, str):
             return False
-        return any(e.principal_id == principal_id and e.tenant_id == tenant_id
-                   for e in self._entries())
+        return (tenant_id, principal_id) in self._tenant_principals
+
+    def _entry_for_key(self, presented_key: str) -> Optional[_Entry]:
+        """The entry whose stored SHA-256 matches the presented key: one dict
+        lookup on the digest (exact match).
+
+        Timing of the lookup depends only on the digest of the attacker's own
+        input; it reveals nothing usable about the 256-bit preimage of any
+        stored digest. The earlier loop over every stored digest was not
+        constant-time in the registry size either; it only made every request
+        O(n) (about 0.6 ms at 10k entries, about 60 ms at 1M)."""
+        return self._by_hash.get(hash_agent_key(presented_key))
 
     def authenticate(self, presented_key: Any) -> "Resolution":
         """F1b: resolve a presented key to its registered (tenant, principal)
@@ -282,11 +306,7 @@ class AgentCredentialRegistry:
         tenant. Never raises; unknown/revoked keys are refusals."""
         if not isinstance(presented_key, str) or not presented_key:
             return Resolution("AGENT_CREDENTIAL_MISSING", None)
-        digest = hash_agent_key(presented_key)
-        entry = None
-        for known, candidate in self._by_hash.items():   # constant-time compare of each hash
-            if secrets.compare_digest(known, digest):
-                entry = candidate
+        entry = self._entry_for_key(presented_key)
         if entry is None:
             return Resolution("AGENT_CREDENTIAL_UNKNOWN", None)
         if not entry.active:
@@ -298,11 +318,7 @@ class AgentCredentialRegistry:
         Never raises; an unknown, revoked or other-tenant key is a refusal."""
         if not isinstance(presented_key, str) or not presented_key:
             return Resolution("AGENT_CREDENTIAL_MISSING", None)
-        digest = hash_agent_key(presented_key)
-        entry = None
-        for known, candidate in self._by_hash.items():   # constant-time compare of each hash
-            if secrets.compare_digest(known, digest):
-                entry = candidate
+        entry = self._entry_for_key(presented_key)
         if entry is None:
             return Resolution("AGENT_CREDENTIAL_UNKNOWN", None)
         if not entry.active:
@@ -310,6 +326,23 @@ class AgentCredentialRegistry:
         if entry.tenant_id != tenant_id:
             return Resolution("AGENT_CREDENTIAL_WRONG_TENANT", None)
         return Resolution(None, AuthenticatedAgent(entry.tenant_id, entry.principal_id, entry.credential_id))
+
+
+GC_FREEZE_MIN_ENTRIES = 10_000
+
+
+def freeze_if_large(registry: "AgentCredentialRegistry") -> "AgentCredentialRegistry":
+    """Exclude a large registry loaded at service startup from Python's cyclic
+    garbage collector (``gc.freeze``). It lives as long as the process, and a
+    full collection would otherwise walk all its objects: about 300 ms with
+    1M entries, long enough to make Redis calls time out (and fail closed)
+    under load. Only for the startup loading path, not for every registry
+    object, because frozen objects are never collected."""
+    if len(registry) >= GC_FREEZE_MIN_ENTRIES:
+        import gc
+        gc.collect()
+        gc.freeze()
+    return registry
 
 
 @dataclass(frozen=True)
